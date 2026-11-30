@@ -2,6 +2,8 @@
 
 ## Unreleased — 0.2.1
 
+- The Arch recipe's check compares the first line of `scent --version` with `scent $pkgver`; it compared the whole output, which has a second line (the licence), so the check could not pass. `ci/tiers-test.py` T14 runs that line against what `src/scent.lu` prints.
+
 - Ask the descriptor's offset only for standard input and stat each file once: two system calls fewer per file. scent's system calls per file on the many-files row are held exactly; add oracle rows for operand offsets and widths.
 
 - Find line ends with the runtime's vector byte search, sixteen bytes at a time; add oracle rows for line ends at vector and chunk edges.
