@@ -156,7 +156,7 @@ class FetchBudget(unittest.TestCase):
     def test_step_budget_covers_the_ladder(self):
         total = self.assert_bounded('ci/oracle.Containerfile', 2)
         lines = (ROOT / '.github/workflows/ci.yml').read_text().splitlines()
-        run = next(i for i, l in enumerate(lines) if 'python3 -I ci/oracle-image' in l)
+        run = next(i for i, l in enumerate(lines) if 'python3 -I ci/oracle-image --cache' in l)
         start = max(i for i in range(run) if lines[i].startswith('      - '))
         step = minutes(lines, start, run + 1)
         self.assertIsNotNone(step, 'the image step has its own timeout-minutes')
@@ -171,7 +171,7 @@ class FetchBudget(unittest.TestCase):
         linux = text.split('\n  linux:\n', 1)[1].split('\n  macos:\n', 1)[0]
         self.assertNotIn('docker build', linux, 'the image is made by ci/oracle-image, never built bare')
         restore = linux.index('uses: actions/cache/restore@v4')
-        make = linux.index('python3 -I ci/oracle-image')
+        make = linux.index('python3 -I ci/oracle-image --cache')
         save = linux.index('uses: actions/cache/save@v4')
         stage = linux.index('tools/fetch-toolchain && tools/fetch-oracle')
         self.assertLess(restore, make)
