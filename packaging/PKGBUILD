@@ -10,12 +10,12 @@ url='https://github.com/wolffe-lang/scent'
 license=('GPL-3.0-or-later')
 depends=('glibc' 'sh')
 makedepends=('clang')
-_wolf=0.2.36
-_std=78b9d3cbc41d51db44d18c40b6694403644d1c83
+_wolf=0.2.42
+_std=d58f9e1ce3af39b65a1502db21c7e6656b9f2b64
 source=("$pkgname-$pkgver.tar.gz::https://github.com/wolffe-lang/scent/archive/refs/tags/v$pkgver.tar.gz"
         "wolf-$_wolf-x86_64-unknown-linux-gnu.tar.gz::https://github.com/wolffe-lang/wolf-lang/releases/download/v$_wolf/wolf-$_wolf-x86_64-unknown-linux-gnu.tar.gz")
 sha256sums=('SHA256-OF-THE-TAG-ARCHIVE'
-            'd383c74c8cd123b9d9dfaa268271d4f004294f85c2b230237d0ef07027d9500d')
+            '6c4e02cefc1caf58b3fdf53364723ffac6d7be24c57ed6a739f7cf09271d179c')
 build() {
     cd "$pkgname-$pkgver"
     local tc="$srcdir/wolf-$_wolf-x86_64-unknown-linux-gnu"
