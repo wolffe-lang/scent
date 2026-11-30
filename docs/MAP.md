@@ -88,6 +88,12 @@ reviewed rows that become agreement also fail until reviewed explicitly.
 `tools/m1-ci-test` protects the generated5072-case floor, review counts and
 CI wiring. `tools/gate` is the whole local acceptance, and
 `tools/pax-posture` repeats the static suite without LANG or locale data.
+`ci/oracle-image` restores the oracle image from CI's cache, keyed by its recipe,
+or builds and saves it; a restored image is still verified by the staging step.
+Every package fetch, in both image recipes and the posture, goes through
+`ci/apt-retry`: bounded attempts with growing pauses, and a last failure named
+`FETCH-FAILURE` (exit 75), never a gate verdict. `ci/apt-retry-test.py` and
+`ci/oracle-image-test.py` hold them, and the image step's budget to the ladder.
 
 ## Recursive byte paths
 
