@@ -27,7 +27,7 @@ RUN taskset -c "$BUILD_CPUS" sh -ec ' \
   find /pins/bootstrap-ca/usr/share/ca-certificates -name "*.crt" -type f -exec cat {} + > /etc/ssl/certs/ca-certificates.crt; \
   test -s /etc/ssl/certs/ca-certificates.crt; \
   sh /pins/apt-retry 5 timeout --kill-after=30 240 apt-get -o APT::Update::Error-Mode=any update --snapshot "$snapshot"; \
-  sh /pins/apt-retry 5 timeout --kill-after=30 900 apt-get --snapshot "$snapshot" install --download-only -y --no-install-recommends $packages; \
+  sh /pins/apt-retry 5 apt-get --snapshot "$snapshot" install --download-only -y --no-install-recommends $packages; \
   apt-get --snapshot "$snapshot" install --no-download -y --no-install-recommends $packages; \
   dpkg-query -W | tr "\t" "=" | sort > /opt/oracle-packages.txt; \
   rm -rf /var/lib/apt/lists/* /pins'
