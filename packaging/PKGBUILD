@@ -25,7 +25,7 @@ build() {
 check() {
     export LC_ALL=C
     cd "$pkgname-$pkgver"
-    test "$(./scent --version)" = "scent $pkgver"
+    test "$(./scent --version | head -n 1)" = "scent $pkgver"
     test "$(printf 'ab\nno\n' | ./scent -E '^a[ab]$')" = ab
     test "$(printf 'aa\nno\n' | ./scent -G '\(a\)\1')" = aa
     test "$(printf 'a.b\naxb\n' | ./scent -F 'a.b')" = a.b
