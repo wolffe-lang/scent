@@ -8,6 +8,8 @@
 
 - Find line ends with the runtime's vector byte search, sixteen bytes at a time; add oracle rows for line ends at vector and chunk edges.
 
+- Pin wolf 0.2.42 / lupin 0.1.63, with the std tree 0.2.42 bundles; scent's behaviour, its reviews and both recipes' checks are unchanged.
+
 - Hold each operand's unfinished line and context in a region block freed when the operand ends: resident memory no longer grows with the number of files.
 
 - Fetch every image package through a bounded retry ladder and install only what was fetched; cache the oracle image by its recipe, with a step budget that outlasts the ladder; a package mirror that does not answer is a named fetch failure (exit 75), not a cancelled job. Shape and code from howl#2.
