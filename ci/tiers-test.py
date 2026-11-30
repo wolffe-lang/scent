@@ -26,6 +26,9 @@ lope cut it, cut again to scent's workflow). python3 only.
       ruling, by number or by tag.
   T10 one version: the binary's --version line, the newest CHANGELOG
       section and both packaging recipes name the same release.
+  T14 the PKGBUILD's own --version check, run by bash against a stand-in
+      `./scent` that prints exactly what src/scent.lu's version action
+      prints, passes: the recipe's check accepts what the program says.
   T11 tools/field-report over the macOS field leg's five ends: completed,
       cut at the step's limit, a stale review, an early end without a
       summary, and a leg that never started; and a summary older than the
@@ -287,6 +290,37 @@ listed = ", ".join("%s %s" % (k, v) for k, v in named.items())
 say(one, "T10 one version: %s" % listed)
 if not one:
     print("FAIL one-version " + listed)  # by name, for a record's plant evidence
+
+# T14, the PKGBUILD's check against what scent prints: each line of check() in
+# packaging/PKGBUILD that runs `./scent --version` is run by bash, with the recipe's
+# pkgver, beside a stand-in ./scent printing exactly the lines src/scent.lu's version
+# action prints (literals only: an interpolated line is refused by name).
+pkgbuild = _read("packaging", "PKGBUILD")
+m = re.search(r"^check\(\) \{\n(.*?)^\}", pkgbuild, re.M | re.S)
+checks = [line.strip() for line in (m.group(1) if m else "").splitlines() if "./scent --version" in line]
+m = re.search(r'if o\.action == "version" \{\n(.*?)\n\s*return 0', _read("src", "scent.lu"), re.S)
+printed = re.findall(r'^\s*print\("([^"\\{}]*)"\)$', m.group(1), re.M) if m else []
+whole = bool(m) and len(printed) == len(re.findall(r"print\(", m.group(1)))
+pkgver = re.search(r"^pkgver=(\S+)$", pkgbuild, re.M)
+results = []
+if checks and printed and whole and pkgver:
+    where = tempfile.mkdtemp()
+    try:
+        stand_in = os.path.join(where, "scent")
+        with open(stand_in, "w") as fh:
+            fh.write("#!/bin/sh\n" + "".join("printf '%%s\\n' '%s'\n" % line.replace("'", "'\\''") for line in printed))
+        os.chmod(stand_in, 0o755)
+        for line in checks:
+            r = subprocess.run(["bash", "-c", "set -e; pkgver=%s; %s" % (pkgver.group(1), line)], cwd=where,
+                               capture_output=True, text=True)
+            results.append((line, r.returncode))
+    finally:
+        shutil.rmtree(where)
+ok = bool(results) and all(rc == 0 for _, rc in results)
+say(ok, "T14 the PKGBUILD's --version check accepts what scent prints (%d line(s) printed, %s)"
+    % (len(printed), "; ".join("%s: exit %d" % r for r in results) or "nothing to run"))
+if not ok:
+    print("FAIL pkgbuild-version-check %s" % ("; ".join("%s: exit %d" % r for r in results) or "nothing to run"))
 
 # T11, tools/field-report over the field leg's five ends, each in its own directory: the
 # start marker the field step writes first, and the oracle's own summary, written last.
