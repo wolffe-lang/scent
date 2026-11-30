@@ -3,6 +3,8 @@
 # GNU reference tuples come from the green live static run; without locale
 # files GNU itself falls back to C, so replay the byte-exact measured tuples.
 # Python is the test coordinator only; scent is the twice-built static ELF.
+# Its one package fetch (python3, from the live archive) is bounded and retried by
+# ci/apt-retry and names its own failure (exit 75), as the image recipes do.
 set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 engine=${SCENT_ENGINE:-podman}
@@ -11,8 +13,9 @@ image=docker.io/library/ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0
 set -euo pipefail
 ulimit -c 0
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
-apt-get install -y --no-install-recommends python3 >/dev/null
+sh ci/apt-retry 5 timeout --kill-after=30 240 apt-get update -qq
+sh ci/apt-retry 5 timeout --kill-after=30 900 apt-get install --download-only -y --no-install-recommends python3 >/dev/null
+apt-get install --no-download -y --no-install-recommends python3 >/dev/null
 rm -rf /usr/lib/locale
 unset LANG LANGUAGE LC_ALL LC_CTYPE
 export SCENT_IN_CONTAINER=1 SCENT_NO_LOCALE=1
