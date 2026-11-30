@@ -4,7 +4,11 @@
 #   podman build --build-arg ORACLE_IMAGE=<the oracle image's id> -f ci/measure.Containerfile ci
 ARG ORACLE_IMAGE
 FROM ${ORACLE_IMAGE}
-RUN snapshot=20261024T000000Z; \
-  if ! apt-get -o APT::Update::Error-Mode=any update --snapshot "$snapshot"; then echo "FAIL measure-snapshot: snapshot index update failed" >&2; exit 1; fi; \
-  DEBIAN_FRONTEND=noninteractive apt-get --snapshot "$snapshot" install -y --no-install-recommends strace; \
-  rm -rf /var/lib/apt/lists/*
+# Every fetch is bounded and retried as in ci/oracle.Containerfile; the install
+# only unpacks already fetched archives.
+COPY apt-retry /pins/apt-retry
+RUN set -e; snapshot=20261024T000000Z; export DEBIAN_FRONTEND=noninteractive; \
+  sh /pins/apt-retry 5 timeout --kill-after=30 240 apt-get -o APT::Update::Error-Mode=any update --snapshot "$snapshot"; \
+  sh /pins/apt-retry 5 timeout --kill-after=30 900 apt-get --snapshot "$snapshot" install --download-only -y --no-install-recommends strace; \
+  apt-get --snapshot "$snapshot" install --no-download -y --no-install-recommends strace; \
+  rm -rf /var/lib/apt/lists/* /pins
