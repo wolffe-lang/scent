@@ -90,6 +90,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 -I ci/tiers-test.py
+      - run: python3 -I ci/apt-retry-test.py
       - run: python3 -I tools/re-ci-test
       - run: python3 -I tools/m2-ci-test
       - run: python3 -I tools/m1-ci-test
