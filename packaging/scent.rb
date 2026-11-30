@@ -12,14 +12,14 @@ class Scent < Formula
   resource "wolf" do
     on_macos do
       on_arm do
-        url "https://github.com/wolffe-lang/wolf-lang/releases/download/v0.2.36/wolf-0.2.36-aarch64-apple-darwin.tar.gz"
-        sha256 "b79d55845f349d56789d9d1cb057ee88b5a7128d3b6dd77ca070707cfa4aa632"
+        url "https://github.com/wolffe-lang/wolf-lang/releases/download/v0.2.42/wolf-0.2.42-aarch64-apple-darwin.tar.gz"
+        sha256 "0ff7cdd717795bb239622a51078667a46312c2f386656496fc8fb90642c9ef98"
       end
     end
     on_linux do
       on_intel do
-        url "https://github.com/wolffe-lang/wolf-lang/releases/download/v0.2.36/wolf-0.2.36-x86_64-unknown-linux-gnu.tar.gz"
-        sha256 "d383c74c8cd123b9d9dfaa268271d4f004294f85c2b230237d0ef07027d9500d"
+        url "https://github.com/wolffe-lang/wolf-lang/releases/download/v0.2.42/wolf-0.2.42-x86_64-unknown-linux-gnu.tar.gz"
+        sha256 "6c4e02cefc1caf58b3fdf53364723ffac6d7be24c57ed6a739f7cf09271d179c"
       end
     end
   end
@@ -27,7 +27,7 @@ class Scent < Formula
   def install
     source = buildpath
     resource("wolf").stage do
-      odie "bundled std pin drift" unless (Pathname.pwd/"std/STD-REV").read.strip == "78b9d3cbc41d51db44d18c40b6694403644d1c83"
+      odie "bundled std pin drift" unless (Pathname.pwd/"std/STD-REV").read.strip == "d58f9e1ce3af39b65a1502db21c7e6656b9f2b64"
       ENV["WOLF_STD"] = (Pathname.pwd/"std").to_s
       system "./wolf", "build", "--release", "--deny-warnings", source/"src/scent.lu", "-o", source/"scent"
     end
