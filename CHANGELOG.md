@@ -8,6 +8,8 @@
 
 - Hold each operand's unfinished line and context in a region block freed when the operand ends: resident memory no longer grows with the number of files.
 
+- Fetch every image package through a bounded retry ladder and install only what was fetched; cache the oracle image by its recipe, with a step budget that outlasts the ladder; a package mirror that does not answer is a named fetch failure (exit 75), not a cancelled job. Shape and code from howl#2.
+
 - Search each read once for the pattern's one required literal where nothing but the selected lines is counted or printed, in the C locale, and send only the lines it lands in to the matcher; a read falls back to visiting every line once seven sixteenths of its bytes hold the literal. On the held block the literal row reads 1.10 times GNU's CPU (from 2.2), the regular expression 0.98 (from 1.87) and the many-files row 1.75 (from 2.0). Where reads fall back, the rows read up to 3.6 % over the code before the search: dense and gap15 within 3 % of it, density50 and density75 within 4 % (they measured 3.1 to 3.6 % and 3.3 % over it). Under a UTF-8 locale the search never runs, and each line costs about 35 more instructions than before, 0.5 % (counted on one Mac, not timed). Add ratio rows by how much of the input holds the literal, and oracle rows on both sides of the search and across its fallback.
 
 - Accept GNU's keyring by the signer's fingerprint, not by the file's digest: GNU replaced the file three times in 26 days with the tarball, its signer and the oracle binary unchanged. The tarball digest, the signer's fingerprint and the binary digest stay pinned; the keyring's digest is recorded as observed. Add an offline test of the source check.
