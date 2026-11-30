@@ -101,7 +101,9 @@ jobs:
     needs: plan
     if: ${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-matrix') || contains(github.event.pull_request.labels.*.name, 'ci') || contains(github.event.pull_request.labels.*.name, 'release-matrix')) && (contains(fromJSON(needs.plan.outputs.jobs || '[]'), 'linux')) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # The image step's 125 minutes, plus 60 for staging, the gate and the uploads
+    # (41.5 measured after the image step in nightly 46334055749).
+    timeout-minutes: 185
     env:
       SCENT_ENGINE: docker
     steps:
@@ -113,8 +115,27 @@ jobs:
             .wolf-bin
             .oracle
           key: scent-linux-${{ hashFiles('wolf-toolchain.toml', 'scent-oracle.toml', 'ci/oracle.Containerfile', 'tools/fetch-oracle.py') }}
-      - name: Build own pinned Ubuntu container
-        run: docker build -t localhost/scent-oracle -f ci/oracle.Containerfile ci
+      # The image is cached by its recipe; a restored image is still verified by the
+      # staging step below (scent-oracle.toml's glibc_line and binary_sha256).
+      - name: Restore the oracle image
+        id: image-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/oracle-image
+          key: scent-oracle-image-${{ hashFiles('ci/oracle.Containerfile', 'ci/bootstrap/*', 'ci/apt-retry') }}
+      # Worst case of the fetch ladder in ci/oracle.Containerfile: 6600 s (110 min),
+      # plus 12.5 min for the base image, the local install, the layer export and
+      # the image save, so an exhausted ladder ends in its FETCH-FAILURE exit 75
+      # before this timeout. ci/oracle-image-test.py holds the two together.
+      - name: Restore or build the dated snapshot oracle image (package fetch)
+        timeout-minutes: 125
+        run: python3 -I ci/oracle-image --cache "$RUNNER_TEMP/oracle-image"
+      - name: Save the oracle image for later runs
+        if: ${{ steps.image-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/oracle-image
+          key: ${{ steps.image-cache.outputs.cache-primary-key }}
       - name: Stage digest-pinned toolchain and oracle
         run: tools/in-container bash -c 'tools/fetch-toolchain && tools/fetch-oracle'
       - name: The oracle's source check, offline (the keyring by its signer's fingerprint)
