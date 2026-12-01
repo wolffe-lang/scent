@@ -90,6 +90,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 -I ci/tiers-test.py
+      - name: the toolchain fetch retried through any error (ci/fetch-retry-test.py)
+        run: python3 -I ci/fetch-retry-test.py
       - run: python3 -I ci/apt-retry-test.py
       - run: python3 -I ci/oracle-image-test.py
       - run: python3 -I tools/re-ci-test
