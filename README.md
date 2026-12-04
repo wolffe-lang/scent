@@ -127,8 +127,8 @@ tools/build --all
 tools/check-test
 ```
 
-The pin is wolf **0.2.42**, paired lupin **0.1.63**, and bundled wolf-std
-`d58f9e1ce3af39b65a1502db21c7e6656b9f2b64`. Archives are checked by digest;
+The pin is wolf **0.2.44**, paired lupin **0.1.63**, and bundled wolf-std
+`20e8daba49745fa56d92bfd3d6a3c76de0457f4d`. Archives are checked by digest;
 complete runtime/compiler pairs stay together. Build on a compatible host,
 not with an arbitrary compiler from PATH.
 

@@ -7,13 +7,13 @@ lupin=$(realpath "$2")
 out=$3
 [ ! -e "$out" ] || { echo 'STOP: output already exists' >&2; exit 2; }
 for pass in 1 2; do
-    printf '%s  %s\n' 6c4e02cefc1caf58b3fdf53364723ffac6d7be24c57ed6a739f7cf09271d179c "$wolf" \
+    printf '%s  %s\n' 2e241838169b101af336ed047301f9e56b6534c256a85f96b7d9ee001d6b85a1 "$wolf" \
         45e71c6f8f577f045312d58be28e70abd5f94f2160740043976da041501df554 "$lupin" | sha256sum --check -
 done
 stage="${out}.incoming.$$"
 mkdir -p "$stage/wolf" "$stage/lupin"
 tar -xzf "$wolf" -C "$stage/wolf"
 tar -xzf "$lupin" -C "$stage/lupin"
-[ "$(cat "$stage/wolf/wolf-0.2.42-x86_64-unknown-linux-gnu/std/STD-REV")" = d58f9e1ce3af39b65a1502db21c7e6656b9f2b64 ]
-printf '%s\n' 'wolf 0.2.42 / lupin 0.1.63; complete archives verified twice' > "$stage/READY"
+[ "$(cat "$stage/wolf/wolf-0.2.44-x86_64-unknown-linux-gnu/std/STD-REV")" = 20e8daba49745fa56d92bfd3d6a3c76de0457f4d ]
+printf '%s\n' 'wolf 0.2.44 / lupin 0.1.63; complete archives verified twice' > "$stage/READY"
 mv "$stage" "$out"
