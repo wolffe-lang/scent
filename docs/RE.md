@@ -111,8 +111,8 @@ shorter-candidate retry/stepping fails to follow a general rule. These rows
 are counted separately, never as agreement. Selection, diagnostics, and exit
 status still agree on these rows. The bounded matrix shifts the same input
 suffix behind multiple prefixes and compares literal alternatives with
-repeated general expressions; its data is
-`notes/ct01-evidence/word-probe.jsonl`.
+repeated general expressions; its data is kept in the history at
+commit 277c212.
 
 A compact witness is ERE `.{1,2}` under `-w` on four spaces followed by `ab`.
 GNU emits spans 0..2 and 4..6, omitting the valid shorter 2..3 span. The exact
@@ -167,7 +167,7 @@ syntax, and `-i`. GNU loses the empty-group path only when both spellings are
 family, not a general rule for GNU's matcher. The original32 generated pairs per syntax are pinned with both exact
 answers in `tests/re/extension-divergences.json`, including pairs where
 the outputs happen to agree; a new subject/output is never admitted by
-pattern spelling alone. The evidence is `notes/ct01-evidence/backref-neighbourhood.jsonl`.
+pattern spelling alone. The evidence is kept in the history at commit 277c212.
 
 Affected first-corpus subjects include `a`, `ab`, `a-bx`, `A`, and byte strings
 `610d2d622009414231ff802d` and `6100098000410080314262`. On

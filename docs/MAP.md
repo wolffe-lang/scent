@@ -36,7 +36,7 @@ feeds each operand through `reader.scan` to the byte writer in `out`.
   flags, utf8, mut diagnostics) -> Matcher ! {invalid}` compiles F through KMP
   and G/E through `re`. Diagnostics retain pattern-file line provenance;
   duplicate pattern bytes compile once.
-- `src/re/`: the independent C/UTF-8 BRE/ERE engine for ct02's syntax
+- `src/re/`: the independent C/UTF-8 BRE/ERE engine for the default syntax (#6)
   dispatch. [RE.md](RE.md) specifies immutable compilation, a separate
   workspace, selection before nonempty span stepping, and the reviewed
   compatibility differences. Context span output establishes selection
@@ -78,7 +78,7 @@ Never cross records (this replaces an earlier, narrower rule): no pattern
 containing the active terminator matches any record, for F/G/E alike. The ordinary bounded reader is
 unchanged. GNU G/E consistently reject such matches; GNU F sometimes
 crosses records within a read, but loses the same match across reads or
-under -w. The 216 cross-* cases now count as164 agreement and52 exact
+under -w. The 216 cross-* cases now count as 164 agreement and 52 exact
 published divergences; the two original NUL cases add one agreement
 and one exact reviewed difference. The README gives
 the consistency decisions and separately tracked runtime gaps.
@@ -121,7 +121,7 @@ The pinned image lists `C`, `C.utf8`, `POSIX` (`locale -a`). The oracle's
 `-a -o '^.$'` on bytes `c3 a9 0a` prints those bytes/status 0 in UTF-8
 mode, or nothing/status 1 in C mode; stderr is empty in both. Measured
 with `tools/locale-probe`; the initial full tuples (including scent's
-initial M3 refusal) are in `notes/ct04-evidence/locale-before.json`;
+initial M3 refusal) are kept in the history at commit 277c212 (`locale-before.json`);
 `locale-after.json` contains the completed scent results, including the
 measured environment differences.
 
