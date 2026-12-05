@@ -78,7 +78,7 @@ Never cross records (this replaces an earlier, narrower rule): no pattern
 containing the active terminator matches any record, for F/G/E alike. The ordinary bounded reader is
 unchanged. GNU G/E consistently reject such matches; GNU F sometimes
 crosses records within a read, but loses the same match across reads or
-under -w. The 216 cross-* cases now count as 164 agreement and 52 exact
+under -w. The 216 cross-* cases now count as164 agreement and52 exact
 published divergences; the two original NUL cases add one agreement
 and one exact reviewed difference. The README gives
 the consistency decisions and separately tracked runtime gaps.
