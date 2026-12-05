@@ -16,7 +16,7 @@ for name,argv,data,env in rows:
  print('PASS',name,flush=True)
 print('PASS speed witnesses; SKIP=0')
 
-# ct06: independently spelled expected tuples for root rejection and the
+# Independently spelled expected tuples (#15) for root rejection and the
 # no-history fast path. All run through the real CLI and original-VM control.
 for name,argv,data,want,locale in [
  ('exact-span-longest',['-E','-o','ab|abc'],b'abc ab\n',b'abc\nab\n','C'),

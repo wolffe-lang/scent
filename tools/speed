@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pinned, interleaved median-of-eleven workload measurement; original ct05 rig."""
+"""Pinned, interleaved median-of-eleven workload measurement; the original rig of #14."""
 import argparse, hashlib, json, os, pathlib, statistics, subprocess, time, re
 ROOT=pathlib.Path(__file__).resolve().parent.parent
 def recorded_head(root):

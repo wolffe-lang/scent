@@ -19,8 +19,8 @@
         134,
         ""
       ],
-      "issue_draft": "notes/ct03-evidence/wolf-lang-macos-argv-issue.txt",
-      "scent_source": "linux, wolf 0.2.36 argument-utf8 trap (r41p, hasu block B, 2026-11-01): platform-free runtime text; the macOS field leg verifies it"
+      "issue_draft": "kept in the repository history at commit 277c212",
+      "scent_source": "linux, wolf 0.2.36 argument-utf8 trap (a Linux build host, 2026-11-01): platform-free runtime text; the macOS field leg verifies it"
     },
     "not-yet-argv-bytes-1": {
       "class": "upstream-blocked",
@@ -41,8 +41,8 @@
         134,
         ""
       ],
-      "issue_draft": "notes/ct03-evidence/wolf-lang-macos-argv-issue.txt",
-      "scent_source": "linux, wolf 0.2.36 argument-utf8 trap (r41p, hasu block B, 2026-11-01): platform-free runtime text; the macOS field leg verifies it"
+      "issue_draft": "kept in the repository history at commit 277c212",
+      "scent_source": "linux, wolf 0.2.36 argument-utf8 trap (a Linux build host, 2026-11-01): platform-free runtime text; the macOS field leg verifies it"
     }
   }
 }

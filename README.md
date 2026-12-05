@@ -109,8 +109,8 @@ to 0x7fffffff can match a negated class or a literal and are not binary-output
 errors, but they are not Unicode scalars and never match dot. Other rejected
 bytes remain available to literal byte patterns. Binary suppression follows
 the bytes actually being printed, so `-o` can print valid spans from an
-otherwise invalid record. The [draft bug report](notes/ct04-evidence/gnu-report-utf8-context.txt)
-contains the minimal examples; it has not been sent.
+otherwise invalid record. A draft bug report with the minimal examples is
+kept in the repository's history at commit 277c212; it has not been sent.
 
 ## Install and build
 
@@ -159,7 +159,7 @@ Darwin argv-decoding rows are [reviewed](tests/field-divergences.json) as
 full witnesses retained. Their GNU column is Darwin CI's; since wolf 0.2.36
 their scent column is the runtime's `argument-utf8` trap, platform-free text
 measured on Linux (`scent_source`) and checked by the macOS field leg. Stale
-reviews remain fatal. [Runtime issue draft](notes/ct03-evidence/wolf-lang-macos-argv-issue.txt) (0.2.35's abort).
+reviews remain fatal. The runtime issue draft (0.2.35's abort) is kept in the history at commit 277c212.
 `cmp` compares
 stdout, stderr, exit status and remaining stdin. Help/version are scent's
 own prose; those two actions compare stream shape and status, with exact
@@ -180,10 +180,10 @@ files also makes GNU fall back to C, so this leg replays the exact GNU tuples
 captured by a green live static matrix, rather than calling a C-locale oracle
 under a UTF-8 name. Captures bind the full oracle pin and every case hash;
 stale or missing captures fail. The static live run regenerates the capture
-at the same pin before each posture run. The ct04 reference capture
+at the same pin before each posture run. The locale work's (#10) reference capture
 SHA256 is `d635cc1dde428cdb7437e7680d1d8c457901ad2a85de801684daac25062daeae`;
-[the retained capture](notes/ct04-evidence/pax-reference.json.gz) and
-[run/source manifest](notes/ct04-evidence/final-run.json) record its provenance. The Linux PR gate includes both compiler tiers, units,
+the retained capture and its run/source manifest, which record its
+provenance, are kept in the history at commit 277c212. The Linux PR gate includes both compiler tiers, units,
 all CLI cases, engine costs, deterministic static builds, locale-free
 acceptance and the 2 GiB streaming-memory gate (below 32 MiB peak RSS).
 `tools/measure` records three-run medians on 256 MiB for `-F`, `-G` and `-E`;
@@ -193,8 +193,8 @@ sixteen workloads against explicit regression ceilings. Each workload uses
 one warmup and eleven interleaved GNU/scent pairs on four CPUs, with output
 drained through a pipe. Every row also reports the separate 2× GNU target:
 rows above 2× are misses, even when the regression ceiling passes. The
-measurements and before/after tables are in `notes/ct05-evidence/`,
-`notes/ct06-evidence/`, `notes/ct07-evidence/` and `notes/ct08-evidence/`.
+measurements and before/after tables, from #14, #15, #19 and #25, are kept
+in the history at commit 277c212.
 The latest controlled capture proof closes the backreference workload; twelve
 of sixteen measured workloads still miss 2× GNU. M4 remains unmet; passing a
 regression ceiling is not a waiver of the separate 2× target.
@@ -290,7 +290,7 @@ Each reviewed row carries its rule's key, in the review files and in the oracle'
 | Whole-word, leftmost-longest | `-E -a -o -b -w '.{1,2}'`, four spaces then `ab` | `0:  \n4:ab\n` | `0:  \n2: \n4:ab\n` | Keep the valid shorter whole-word span GNU's retry omits. BRE is equivalent. |
 | `**` means `*` | `-E` with the double-star pattern below, on `a` | No output, status 1 | `a\n`, status 0 | Replacing either `**` with `*` restores GNU's empty-capture path; POSIX leaves adjacent duplication undefined. |
 | Never cross records | Pattern-file bytes `x\0y\n`, `-F -z`, input `x\0y\0` | `x\0y\0`, status 0 when in one read | No output, status 1 | GNU `-G`/`-E`, `-F -w` and cross-read `-F` already reject it. Input record boundaries must not depend on read placement. |
-| Explicitly named sockets obey `-Dskip` | Create a Unix-domain socket named `socket`; `grep -Dskip x socket` | stderr `grep: socket: No such device or address\n`, status 2 | Empty streams, status 1 | Follow the documented silent skip, as GNU already does for a walked socket and an explicit FIFO. Exact cases: `m2-socket-skip`, `m2-edges-11`; [witness](notes/ct03-evidence/witnesses.json). |
+| Explicitly named sockets obey `-Dskip` | Create a Unix-domain socket named `socket`; `grep -Dskip x socket` | stderr `grep: socket: No such device or address\n`, status 2 | Empty streams, status 1 | Follow the documented silent skip, as GNU already does for a walked socket and an explicit FIFO. Exact cases: `m2-socket-skip`, `m2-edges-11`; witness (kept in the history at commit 277c212). |
 
 The double-star command is literal (the alternation bar is not escaped):
 
@@ -303,10 +303,8 @@ The CLI family rows are **94 agree + 56 reviewed** (22 word-span and
 52 reviewed**; the original two additional NUL witnesses add one agreement and one
 reviewed difference under the same rule. The
 98,304-byte read-boundary witness is checked as agreement, not waived.
-A short double-star bug report is drafted in
-[`notes/ct02-evidence/gnu-double-star-report.txt`](notes/ct02-evidence/gnu-double-star-report.txt);
-it has not been sent. The socket report is also drafted, not sent, at
-[`gnu-report-Dskip-socket.txt`](notes/ct03-evidence/gnu-report-Dskip-socket.txt).
+A short double-star bug report and the socket report are drafted, not
+sent; both are kept in the history at commit 277c212.
 
 ### Blocked upstream: invocation names, byte argv and byte paths
 
@@ -327,7 +325,7 @@ The invocation rows all use `--bad`, empty stdin, no stdout and status 2.
 | `not-yet-argv0-usage-2` | `D(hound) + U(hound)` | `D(grep) + U(grep)` | wolf-lang#899, #904 |
 | `not-yet-argv-bytes-0`: `-F`, byte FF pattern, empty stdin | No output/status 1 | Runtime trap below (argument 2), status 134 | wolf-lang#406, #904 |
 | `not-yet-argv-bytes-1`: `-F x`, byte FF filename | `grep: <FF>: No such file or directory\n`, status 2 | Runtime trap below (argument 3), status 134 | wolf-lang#406, #904 |
-| `m2-upstream-byte-name`: ASCII argv `-r x tree`, file `tree/<FF>` contains `x\n` | stdout hex `747265652fff3a780a`, empty stderr, status 0 | Empty stdout; stderr `grep: directory entry is not UTF-8\n`, status 2 | wolf-lang#687, #912: listing exposes byte names, but open/stat paths require UTF-8. [Exact witness](notes/ct03-evidence/witnesses.json). |
+| `m2-upstream-byte-name`: ASCII argv `-r x tree`, file `tree/<FF>` contains `x\n` | stdout hex `747265652fff3a780a`, empty stderr, status 0 | Empty stdout; stderr `grep: directory entry is not UTF-8\n`, status 2 | wolf-lang#687, #912: listing exposes byte names, but open/stat paths require UTF-8. Exact witness kept in the history at commit 277c212. |
 
 The two byte-argument rows have no stdout. Their full stderr is fixed in
 the manifest, byte for byte; status is 134. Since wolf 0.2.36 the runtime's

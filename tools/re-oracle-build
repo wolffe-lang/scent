@@ -1,5 +1,5 @@
 #!/bin/sh
-# After the ct00 rebase there is one source/configure/image/libc/binary pin.
+# After the first pull request's (#3) rebase there is one source/configure/image/libc/binary pin.
 set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 exec "$root/tools/fetch-oracle" "$@"
