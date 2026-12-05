@@ -1,4 +1,4 @@
-//! Measurement only, against unchanged wolf-std sc72 at 78b9d3c.
+//! Measurement only, against unchanged wolf-std at 78b9d3c.
 
 use std.fs
 

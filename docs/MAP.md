@@ -36,7 +36,7 @@ feeds each operand through `reader.scan` to the byte writer in `out`.
   flags, utf8, mut diagnostics) -> Matcher ! {invalid}` compiles F through KMP
   and G/E through `re`. Diagnostics retain pattern-file line provenance;
   duplicate pattern bytes compile once.
-- `src/re/`: the independent C/UTF-8 BRE/ERE engine for ct02's syntax
+- `src/re/`: the independent C/UTF-8 BRE/ERE engine for the default syntax (#6)
   dispatch. [RE.md](RE.md) specifies immutable compilation, a separate
   workspace, selection before nonempty span stepping, and the reviewed
   compatibility differences. Context span output establishes selection
@@ -121,7 +121,7 @@ The pinned image lists `C`, `C.utf8`, `POSIX` (`locale -a`). The oracle's
 `-a -o '^.$'` on bytes `c3 a9 0a` prints those bytes/status 0 in UTF-8
 mode, or nothing/status 1 in C mode; stderr is empty in both. Measured
 with `tools/locale-probe`; the initial full tuples (including scent's
-initial M3 refusal) are in `notes/ct04-evidence/locale-before.json`;
+initial M3 refusal) are kept in the history at commit 277c212 (`locale-before.json`);
 `locale-after.json` contains the completed scent results, including the
 measured environment differences.
 

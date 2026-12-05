@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Adapted from wolffe-lang/aspen 476edee3 ci/tiers-test.py; own code.
-"""ci/tiers-test.py — the planner's own proof (wolf-lang's tl21 test, as
+"""ci/tiers-test.py — the planner's own proof (wolf-lang's planner test, as
 lope cut it, cut again to scent's workflow). python3 only.
 
   T1  the tiers by event: a trunk push, the nightly, a dispatch with no
@@ -244,6 +244,9 @@ say(bool(written) and not said, "T8 nothing the reporter writes in public carrie
 # the historical notes and the recorded evidence logs as they were recorded (their
 # digests are cited), and build outputs and dot-directories are not the tree's text.
 RULED = re.compile(r"(?<![A-Za-z])rulings?(?![A-Za-z])|(?<![A-Za-z0-9])R-[a-z]{2}\d{2}-\d+", re.I)
+# tools/check-public-text is the organization's public-text check, carried byte for
+# byte and pinned by digest; its self-test spells the shapes it refuses.
+OWN_PATTERNS = {os.path.abspath(__file__), os.path.abspath(os.path.join(ROOT, "tools", "check-public-text"))}
 named = []
 for top in sorted(os.listdir(ROOT)):
     if top in ("notes", "target") or (top.startswith(".") and top not in (".github", ".gitignore")):
@@ -253,8 +256,8 @@ for top in sorted(os.listdir(ROOT)):
         os.path.join(d, f) for d, subdirs, files in os.walk(start)
         for f in files if "__pycache__" not in d.split(os.sep)]
     for path in sorted(paths):
-        if os.path.abspath(path) == os.path.abspath(__file__):
-            continue  # this check's own pattern
+        if os.path.abspath(path) in OWN_PATTERNS:
+            continue  # a check's own patterns: this test's, and the public-text check's
         try:
             with open(path, encoding="utf-8") as fh:
                 count = len(RULED.findall(fh.read()))
