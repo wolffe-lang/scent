@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Use scent-oracle.toml and ct00's fixed-path, signature-checked build."""
+"""Use scent-oracle.toml and #3's fixed-path, signature-checked build."""
 import argparse
 import hashlib
 import json

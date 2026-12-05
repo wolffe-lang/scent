@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Bounded cost gates, with measured nanoseconds from the test-only driver.
-No timing uses the Mac. Execute in ct01's pinned container/core allocation.
+No timing uses the Mac. Execute in the engine work's (#5) pinned container/core allocation.
 """
 import argparse
 import json
