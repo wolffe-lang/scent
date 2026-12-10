@@ -147,9 +147,14 @@ tools/pax-posture
 The oracle is a signature-verified release-tarball build in pinned Ubuntu
 24.04/glibc 2.39, never the host's distribution grep. The image installs
 every package from one dated Ubuntu snapshot, so its libc stays at the
-pinned `2.39-0ubuntu8.9`; TLS trust for the snapshot is its own
-`ca-certificates` package, kept in `ci/bootstrap/` by SHA-256, and a failed
-index update stops the build. `tools/oracle --only
+pinned `2.39-0ubuntu8.9`. The image is built with no network: every package
+it installs is a file of `ci/oracle-inputs.lock`, named by its size and
+SHA512 from Ubuntu's signed package indexes, which `ci/oracle-inputs` fetches
+first from the first source that gives exactly those bytes (the Actions cache,
+the archive's pool, Launchpad's librarian, the snapshot archive; the pool goes
+first because it stayed fast and whole through the snapshot archive's outage of
+December 2026). A file no source gives ends with `FETCH-FAILURE`, exit 75.
+`tools/in-container` makes a missing image the same way. `tools/oracle --only
 NAME` selects exactly one witness; explicit glob selectors are supported.
 `--field` reports distribution differences without gating. It probes raw-name
 support once on the corpus filesystem; APFS's rejected byte-FF name is
