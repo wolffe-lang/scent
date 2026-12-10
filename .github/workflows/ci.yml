@@ -93,6 +93,7 @@ jobs:
       - name: the toolchain fetch retried through any error (ci/fetch-retry-test.py)
         run: python3 -I ci/fetch-retry-test.py
       - run: python3 -I ci/apt-retry-test.py
+      - run: python3 -I ci/oracle-inputs-test.py
       - run: python3 -I ci/oracle-image-test.py
       - run: python3 -I tools/re-ci-test
       - run: python3 -I tools/m2-ci-test
@@ -103,9 +104,9 @@ jobs:
     needs: plan
     if: ${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-matrix') || contains(github.event.pull_request.labels.*.name, 'ci') || contains(github.event.pull_request.labels.*.name, 'release-matrix')) && (contains(fromJSON(needs.plan.outputs.jobs || '[]'), 'linux')) }}
     runs-on: ubuntu-24.04
-    # The image step's 125 minutes, plus 60 for staging, the gate and the uploads
+    # The image step's 45 minutes, plus 60 for staging, the gate and the uploads
     # (41.5 measured after the image step in nightly 46334055749).
-    timeout-minutes: 185
+    timeout-minutes: 105
     env:
       SCENT_ENGINE: docker
     steps:
@@ -117,20 +118,31 @@ jobs:
             .wolf-bin
             .oracle
           key: scent-linux-${{ hashFiles('wolf-toolchain.toml', 'scent-oracle.toml', 'ci/oracle.Containerfile', 'tools/fetch-oracle.py') }}
-      # The image is cached by its recipe; a restored image is still verified by the
-      # staging step below (scent-oracle.toml's glibc_line and binary_sha256).
+      # The image is cached by its recipe, its inputs lock and its builder; a restored
+      # image is still verified by the staging step below (scent-oracle.toml's
+      # glibc_line and binary_sha256).
       - name: Restore the oracle image
         id: image-cache
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/oracle-image
-          key: scent-oracle-image-${{ hashFiles('ci/oracle.Containerfile', 'ci/bootstrap/*', 'ci/apt-retry') }}
-      # Worst case of the fetch ladder in ci/oracle.Containerfile: 6600 s (110 min),
-      # plus 12.5 min for the base image, the local install, the layer export and
-      # the image save, so an exhausted ladder ends in its FETCH-FAILURE exit 75
-      # before this timeout. ci/oracle-image-test.py holds the two together.
-      - name: Restore or build the dated snapshot oracle image (package fetch)
-        timeout-minutes: 125
+          key: scent-oracle-image-${{ hashFiles('ci/oracle.Containerfile', 'ci/oracle-inputs.lock', 'ci/oracle-image') }}
+      # Only a build needs the inputs: every .deb the image installs, by the lock's
+      # digest, from this cache or else the archive's pool, Launchpad's librarian or
+      # the snapshot archive.
+      - name: Restore the oracle image's inputs
+        id: inputs-cache
+        if: ${{ steps.image-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: ci/inputs
+          key: scent-oracle-inputs-${{ hashFiles('ci/oracle-inputs.lock') }}
+      # The inputs' fetch is bounded at 30 minutes (ci/oracle-inputs) and ends in
+      # FETCH-FAILURE, exit 75, when no source gives a file; the build after it has no
+      # network. 45 minutes covers both; ci/oracle-image-test.py holds them together.
+      - name: Restore or build the oracle image (its inputs fetched by digest, no network)
+        id: image
+        timeout-minutes: 45
         run: python3 -I ci/oracle-image --cache "$RUNNER_TEMP/oracle-image"
       - name: Save the oracle image for later runs
         if: ${{ steps.image-cache.outputs.cache-hit != 'true' }}
@@ -138,9 +150,21 @@ jobs:
         with:
           path: ${{ runner.temp }}/oracle-image
           key: ${{ steps.image-cache.outputs.cache-primary-key }}
+      # A completed set (sources.txt is written only then) is kept even when the build
+      # that follows fails, so the next try fetches nothing.
+      - name: Save the oracle image's inputs for later runs
+        if: ${{ !cancelled() && steps.image-cache.outputs.cache-hit != 'true' && steps.inputs-cache.outputs.cache-hit != 'true' && hashFiles('ci/inputs/sources.txt') != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ci/inputs
+          key: scent-oracle-inputs-${{ hashFiles('ci/oracle-inputs.lock') }}
+      # No step below runs the container unless the image step made the image: with
+      # none, tools/in-container would make it again, one more fetch per step.
       - name: Stage digest-pinned toolchain and oracle
+        if: ${{ steps.image.outcome == 'success' }}
         run: tools/in-container bash -c 'tools/fetch-toolchain && tools/fetch-oracle'
       - name: The oracle's source check, offline (the keyring by its signer's fingerprint)
+        if: ${{ steps.image.outcome == 'success' }}
         run: tools/in-container python3 -I tools/fetch-oracle-test
       - name: Ratio rows report, not gate, on a hosted runner (through the container)
         run: python3 -I tools/ratio-hosted-test
@@ -149,40 +173,43 @@ jobs:
       - name: Generate and guard UTF-8 corpus
         run: python3 -I tools/m3-ci-test
       - name: Regenerate Unicode tables and compare exhaustive fixtures
+        if: ${{ steps.image.outcome == 'success' }}
         run: tools/in-container tools/check-ctype-regen
       - name: Format and both compiler tiers
+        if: ${{ steps.image.outcome == 'success' }}
         run: tools/in-container bash -c 'tools/check-fmt && tools/build --all'
       - name: Field filesystem and exact upstream review regressions
+        if: ${{ steps.image.outcome == 'success' }}
         run: tools/in-container python3 -I tools/oracle-field-test
       - name: Checked tests with explicit native-fallback reruns, native and lupin
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
         run: tools/in-container tools/check-test
       - name: Exact-name and explicit-glob oracle selection
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
         run: tools/in-container tools/oracle-select-test
       - name: Reference replay rejects stale pins cases and changed bytes
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
         run: tools/in-container tools/oracle-replay-test
       - name: GNU oracle, native
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
         run: tools/in-container tools/oracle --bin target/native/scent
       - name: GNU oracle, release
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
         run: tools/in-container tools/oracle --bin target/release/scent
       - name: Regex engine units, malformed patterns, gate corpus and costs
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
         run: tools/in-container tools/re-ci
       - name: Static build twice and digest
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
         run: tools/in-container tools/mkscent target/mkscent
       - name: GNU oracle, static
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
         run: tools/in-container tools/oracle --bin target/mkscent/scent --capture-reference target/pax-reference.json.gz
       - name: Plain Ubuntu without locale data (PAX posture)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
         run: tools/pax-posture
       - name: Streaming memory gate and recorded performance
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
         run: tools/in-container tools/measure
       - name: Retain byte diffs and measurements
         if: ${{ !cancelled() }}
