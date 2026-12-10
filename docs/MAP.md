@@ -89,11 +89,16 @@ reviewed rows that become agreement also fail until reviewed explicitly.
 CI wiring. `tools/gate` is the whole local acceptance, and
 `tools/pax-posture` repeats the static suite without LANG or locale data.
 `ci/oracle-image` restores the oracle image from CI's cache, keyed by its recipe,
-or builds and saves it; a restored image is still verified by the staging step.
-Every package fetch, in both image recipes and the posture, goes through
+its inputs lock and itself, or builds and saves it; a restored image is still
+verified by the staging step. A build first has `ci/oracle-inputs` fetch every
+`.deb` `ci/oracle-inputs.lock` names, each by its size and SHA512, from the
+cache, the archive's pool, Launchpad's librarian or the snapshot archive, then
+runs with no network; a file no source gives is `FETCH-FAILURE` (exit 75),
+never a gate verdict. `ci/oracle-inputs-test.py` and `ci/oracle-image-test.py`
+hold them, and the image step's budget to the fetch's. The measurement image's
+strace and the posture's python3 still come from the archive, each fetch through
 `ci/apt-retry`: bounded attempts with growing pauses, and a last failure named
-`FETCH-FAILURE` (exit 75), never a gate verdict. `ci/apt-retry-test.py` and
-`ci/oracle-image-test.py` hold them, and the image step's budget to the ladder.
+`FETCH-FAILURE` (exit 75). `ci/apt-retry-test.py` holds it.
 
 ## Recursive byte paths
 
