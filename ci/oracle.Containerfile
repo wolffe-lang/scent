@@ -14,6 +14,7 @@ ARG BUILD_CPUS=0
 COPY inputs/debs/ /pins/debs/
 RUN taskset -c "$BUILD_CPUS" sh -ec ' \
   export DEBIAN_FRONTEND=noninteractive; \
+  apt-get update; \
   apt-get install -y --no-install-recommends /pins/debs/*.deb; \
   dpkg-query -W | tr "\t" "=" | sort > /opt/oracle-packages.txt; \
   rm -rf /var/lib/apt/lists/* /pins'
