@@ -15,6 +15,7 @@ python3 -I tools/check-public-text --self-test
 # check's own git calls only.
 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*' python3 -I tools/check-public-text
 python3 -I ci/apt-retry-test.py
+python3 -I ci/oracle-inputs-test.py
 python3 -I ci/oracle-image-test.py
 python3 -I tools/re-ci-test
 python3 -I tools/m2-ci-test
