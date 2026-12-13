@@ -1,10 +1,12 @@
 //! member: false
 
 use bytefind
+use fixed
 
 //! Search boundaries must preserve LF, NUL and the no-terminator carry.
 
 fn main() {
+    folded_windows()
     let bytes = "abc\x00d\nef".bytes()
     assert(bytefind.find(bytes, 0, 0 as byte) == 3)
     assert(bytefind.find(bytes, 0, 120 as byte) == bytes.len)
@@ -81,4 +83,35 @@ fn main() {
             from += 1
         }
     }
+}
+
+fn folded_windows() {
+    let text = "X.ABAbc@aB`.abÀà\nABAB\x00".bytes()
+    for needle_text in ["a", "@", "ab", "abc@", "abab", "xa", "ab`", "`.", "à", "z"] {
+        let needle = needle_text.bytes()
+        let plan = bytefind.folded_literal(needle, 10 as byte)
+        var from = 0
+        while from <= text.len {
+            var hi = from
+            while hi <= text.len {
+                var want = -1
+                var at = from
+                while want < 0 && at + needle.len <= hi {
+                    var i = 0
+                    while i < needle.len && fixed.folded(text[at + i], true) == needle[i] { i += 1 }
+                    if i == needle.len { want = at }
+                    at += 1
+                }
+                assert(bytefind.find_folded_literal(text, from, hi, plan) == want)
+                hi += 1
+            }
+            from += 1
+        }
+    }
+    let zero = 0 as byte
+    assert(bytefind.folded_literal("a\x00b".bytes(), zero).bytes.len == 0)
+    assert(bytefind.folded_literal(List[byte](), zero).bytes.len == 0)
+    var long = List[byte]()
+    for _ in 0..257 { (mut long).push(97 as byte) }
+    assert(bytefind.folded_literal(long, zero).bytes.len == 0)
 }

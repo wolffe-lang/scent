@@ -60,3 +60,57 @@ pub fn find_literal(
     }
     -1
 }
+
+/// A C-locale literal already folded to lowercase ASCII. Nonletters,
+/// including high bytes, match themselves; only ASCII letters have aliases.
+pub struct FoldedLiteral {
+    bytes: List[byte],
+    masks: List[int],
+    shifts: List[int],
+}
+
+/// Prepare masks and raw-byte shifts once. Bound the verification per
+/// window so very long fixed patterns retain their linear KMP search.
+pub fn folded_literal(needle: List[byte], term: byte) -> FoldedLiteral {
+    let empty = FoldedLiteral { bytes: List[byte](), masks: List[int](), shifts: List[int]() }
+    if needle.len == 0 || needle.len > 256 { return empty }
+    for b in needle { if b == term { return empty } }
+    var shifts = literal_shifts(needle)
+    var masks = List[int]()
+    var i = 0
+    while i < needle.len {
+        let b = needle[i] as int
+        let mask = if b >= 97 && b <= 122 then 32 else 0
+        (mut masks).push(mask)
+        if mask != 0 && i + 1 < needle.len { shifts[b - 32] = shifts[b] }
+        i += 1
+    }
+    FoldedLiteral { bytes: copy needle, masks: masks, shifts: shifts }
+}
+
+/// Find the first whole candidate in [from, hi) without folding or copying
+/// the buffer. Only a literal position with a case alias sets bit 5.
+pub fn find_folded_literal(buf: List[byte], from: int, hi: int, literal: FoldedLiteral) -> int {
+    let last_index = literal.bytes.len - 1
+    if last_index < 0 { return -1 }
+    let last = literal.bytes[last_index] as int
+    let last_mask = literal.masks[last_index]
+    if last_index == 0 && last_mask == 0 {
+        let at = bytes_find(buf, last as byte, from) else -1
+        return if at >= 0 && at < hi then at else -1
+    }
+    var at = from
+    while at + last_index < hi {
+        let b = buf[at + last_index] as int
+        if b | last_mask == last {
+            var i = 0
+            while i < last_index &&
+                buf[at + i] as int | literal.masks[i] == literal.bytes[i] as int {
+                i += 1
+            }
+            if i == last_index { return at }
+        }
+        at += literal.shifts[b]
+    }
+    -1
+}
