@@ -24494,6 +24494,19 @@
 {"name":"utf8-not-yet-directory-prefix-0","argv":["-F","-d","rea","x"],"stdin":"x\nx\na\nb\nx\n","section":"cli","env":{"LC_ALL":"C.UTF-8"}}
 {"name":"utf8-not-yet-directory-prefix-1","argv":["-F","-d","rec","x"],"stdin":"x\nx\na\nb\nx\n","section":"cli","env":{"LC_ALL":"C.UTF-8"}}
 {"name":"utf8-not-yet-directory-prefix-2","argv":["-F","-d","s","x"],"stdin":"x\nx\na\nb\nx\n","section":"cli","env":{"LC_ALL":"C.UTF-8"}}
+{"name":"utf8-folded-scan-byte-alias-shift","argv":["-i","NEEDLE","input"],"files":{"input":{"text":"junk!\n....NEeDlE\n"}},"section":"read","env":{"LC_ALL":"C.UTF-8"}}
+{"name":"utf8-folded-scan-word-candidates","argv":["-iFw","needle","input"],"files":{"input":{"text":"xNEEDLE\n[NeEdLe]\nNEEDLEs\n"}},"section":"read","env":{"LC_ALL":"C.UTF-8"}}
+{"name":"utf8-folded-scan-whole-candidates","argv":["-ix","needle","input"],"files":{"input":{"text":"xNEEDLE\nNeEdLe\n NEEDLE\n"}},"section":"read","env":{"LC_ALL":"C.UTF-8"}}
+{"name":"utf8-folded-scan-regex-candidates","argv":["-iE","NeEdLe[0-9]","input"],"files":{"input":{"text":"nEeDlE!\nNEEDLE3\nNeEdLe \n"}},"section":"read","env":{"LC_ALL":"C.UTF-8"}}
+{"name":"utf8-folded-scan-single-letter","argv":["-ic","x","input"],"files":{"input":{"parts":[{"text":"X\nx\n","repeat":64},{"text":"no\nX\n?\nx"}]}},"section":"read","env":{"LC_ALL":"C.UTF-8"}}
+{"name":"utf8-folded-scan-exact-punctuation","argv":["-iF","C@?[","input"],"files":{"input":{"text":"c`?{\nc@?[\nc@_\n"}},"section":"read","env":{"LC_ALL":"C.UTF-8"}}
+{"name":"utf8-folded-scan-dense-and-boundary","argv":["-ic","needle","input"],"files":{"input":{"parts":[{"text":"NeEdLe\n","repeat":14043},{"text":"NEEdLe crosses the read\n"},{"text":"nothing here\n","repeat":25},{"text":"last NEEDLE"}]}},"section":"read","env":{"LC_ALL":"C.UTF-8"}}
+{"name":"utf8-folded-scan-carry-after-sparse-read","argv":["-i","needle","input"],"files":{"input":{"parts":[{"text":"junk!\n","repeat":16383},{"text":"...NEeDlE\n"},{"text":"junk!\n","repeat":16383},{"text":"last Needle"}]}},"section":"read","env":{"LC_ALL":"C.UTF-8"}}
+{"name":"utf8-folded-scan-zero-records","argv":["-iz","needle","input"],"files":{"input":{"text":"NeE\u0000dLe\u0000stay\nNeEdLe\u0000miss\u0000LAST nEeDlE"}},"section":"read","env":{"LC_ALL":"C.UTF-8"}}
+{"name":"utf8-folded-scan-binary-default","argv":["-i","needle","input"],"files":{"input":{"text":"junk!\nNEE\u0000DLE\nNeEdLe\n"}},"section":"read","env":{"LC_ALL":"C.UTF-8"}}
+{"name":"utf8-folded-scan-binary-text","argv":["-ia","needle","input"],"files":{"input":{"text":"junk!\nNEE\u0000DLE\nNeEdLe\n"}},"section":"read","env":{"LC_ALL":"C.UTF-8"}}
+{"name":"utf8-folded-scan-seek-after-match","argv":["-i","-m1","needle"],"files":{"input":{"text":"ignored\njunk!\nNeeDLE\nmiss\nNeEdLe\n"}},"stdin_file":"input","stdin_seek":8,"section":"read","env":{"LC_ALL":"C.UTF-8"}}
+{"name":"utf8-folded-scan-utf8-fallback","argv":["-iF","\u00e9toile","input"],"files":{"input":{"text":"miss\n\u00c9TOILE\n\u00e9toile\n"}},"env":{"LC_ALL":"C.UTF-8"},"section":"read"}
 {"name":"utf8-live-line-before-eof","argv":["-F","--line-buffered","x"],"section":"read","stream":true,"env":{"LC_ALL":"C.UTF-8"}}
 {"name":"utf8-same-input-output-0","argv":["-F","x","input"],"section":"read","files":{"input":{"text":"x\nx\n"}},"stdout":"input","stdout_file":"input","env":{"LC_ALL":"C.UTF-8"}}
 {"name":"utf8-same-input-output-1","argv":["-F","-c","x","input"],"section":"read","files":{"input":{"text":"x\nx\n"}},"stdout":"input","stdout_file":"input","env":{"LC_ALL":"C.UTF-8"}}
