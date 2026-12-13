@@ -15,7 +15,7 @@ fn check(
     hit: bool,
     want: int,
 ) -> bool {
-    let args = if numbered then ["-iqn", "needle"] else ["-iq", "needle"]
+    let args = if numbered then ["-icn", "needle"] else ["-ic", "needle"]
     let options = opts.parse_locale(args, false, utf8)
     var diagnostics = re.diagnostics_new()
     let compiled = matcher.compile(
@@ -27,14 +27,19 @@ fn check(
     ) else |_| { assert(false, "valid pattern refused"); return false }
     assert(
         options.status < 0 &&
-            options.quiet &&
+            options.count &&
             options.number == numbered &&
             diagnostics.items.len == 0,
     )
     let path = "tests/fixtures/folded-scan.txt"
     let fd = fs_open(path) else |_| { assert(false, "cannot open folded-scan.txt"); return false }
     let info = fs_fstat(fd) else |_| { assert(false, "cannot stat folded-scan.txt"); return false }
-    var writer = out.Output { buf: List[byte](), used: 0, failed: false, any_group: false }
+    var writer = out.Output {
+        buf: [0 as byte, 0 as byte, 0 as byte, 0 as byte],
+        used: 0,
+        failed: false,
+        any_group: false,
+    }
     var grouped = false
     let result = reader.scan(options, compiled, fd, path, false, mut grouped, mut writer, info)
     fs_close(fd) else |_| { assert(false, "cannot close folded-scan.txt") }
