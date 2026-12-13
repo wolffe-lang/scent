@@ -109,7 +109,8 @@ fn folded_windows() {
         }
     }
     let zero = 0 as byte
-    assert(bytefind.folded_literal("a\x00b".bytes(), zero).bytes.len == 0)
+    let terminated = "a\x00b".bytes()
+    assert(bytefind.folded_literal(terminated, zero).bytes.len == 0)
     assert(bytefind.folded_literal(List[byte](), zero).bytes.len == 0)
     var long = List[byte]()
     for _ in 0..257 { (mut long).push(97 as byte) }
