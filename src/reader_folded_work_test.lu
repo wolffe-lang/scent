@@ -1,0 +1,50 @@
+//! member: false
+
+use fixed
+use matcher
+use opts
+use out
+use re
+use reader
+
+fn check(syntax: str, patterns: List[List[byte]], utf8: bool, numbered: bool, hit: bool, want: int) -> bool {
+    let args = if numbered then ["-iqn", "needle"] else ["-iq", "needle"]
+    let options = opts.parse_locale(args, false, utf8)
+    var diagnostics = re.diagnostics_new()
+    let compiled = matcher.compile(
+        patterns,
+        syntax,
+        fixed.Flags { ignore_case: true, word: false, whole: false, terminator: 10 as byte },
+        utf8,
+        mut diagnostics,
+    ) else |_| { assert(false, "valid pattern refused"); return false }
+    assert(options.status == 0 && diagnostics.items.len == 0)
+    let path = "tests/fixtures/folded-scan.txt"
+    let fd = fs_open(path) else |_| { assert(false, "cannot open folded-scan.txt"); return false }
+    let info = fs_fstat(fd) else |_| { assert(false, "cannot stat folded-scan.txt"); return false }
+    var writer = out.Output { buf: List[byte](), used: 0, failed: false, any_group: false }
+    var grouped = false
+    let result = reader.scan(options, compiled, fd, path, false, mut grouped, mut writer, info)
+    fs_close(fd) else |_| { assert(false, "cannot close folded-scan.txt") }
+    if result.error || result.matched != hit || result.line_checks != want {
+        print("FAIL reader-folded-work syntax={syntax} utf8={utf8} numbered={numbered} patterns={patterns.len} matched={result.matched} want_match={hit} checks={result.line_checks} want_checks={want}")
+        return false
+    }
+    true
+}
+
+fn main() {
+    // 127 six-byte misses and then ....NEeDlE. In a case-blind Horspool
+    // window aligned at the four dots, the last byte E must use its e shift.
+    let needle = "NEEDLE".bytes()
+    var failed = 0
+    for syntax in ["G", "E", "F"] {
+        if !check(syntax, [copy needle], false, false, true, 1) { failed += 1 }
+    }
+    if !check("G", ["NEEOLE".bytes()], false, false, false, 0) { failed += 1 }
+    if !check("G", [copy needle], false, true, true, 128) { failed += 1 }
+    if !check("G", [copy needle], true, false, true, 128) { failed += 1 }
+    if !check("F", [copy needle, "never".bytes()], false, false, true, 128) { failed += 1 }
+    assert(failed == 0, "reader-folded-work budget")
+    print("PASS reader-folded-work: 7 cases, 0 SKIP")
+}
