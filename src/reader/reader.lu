@@ -36,6 +36,7 @@ struct State {
 pub struct Result {
     matched: bool,
     error: bool,
+    line_checks: int,
 }
 
 fn save(mut h: History, flags: opts.Options, buf: List[byte], lo: int, hi: int, n: int, off: int) {
@@ -308,6 +309,9 @@ pub fn scan(
         stop: false,
     }
     var error = false
+    // Count windows sent to the selector, not span or context work. The
+    // two scan paths already count their visits, so sum those per read.
+    var line_checks = 0
     // Only standard input is repositioned after -m, so only it needs its offset;
     // `stat` is the caller's fstat of this descriptor, taken before any read.
     var base = 0
@@ -452,6 +456,7 @@ pub fn scan(
                                         break
                                     }
                                 }
+                                if flags.limit > 0 { line_checks += hits }
                                 if fallback { continue }
                                 if !current.stop {
                                     current.number += bytes_count(buf, term) - lines_before
@@ -546,7 +551,9 @@ pub fn scan(
                         in storage { append(mut carry, used, buf, lo, buf.len) }
                         used += buf.len - lo
                     }
+                    line_checks += lines_before
                     if buf.len == 0 && used > 0 && !error {
+                        line_checks += 1
                         let hit = matcher.line_matches(re, mut ws, carry, 0, used)
                         emit(
                             flags,
@@ -588,5 +595,5 @@ pub fn scan(
         out.flush(mut writer)
         if writer.failed { error = true }
     }
-    Result { matched: st.matches > 0, error: error }
+    Result { matched: st.matches > 0, error: error, line_checks: line_checks }
 }
