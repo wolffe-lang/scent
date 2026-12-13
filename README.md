@@ -385,7 +385,10 @@ or --line-buffered), in the C locale, with the accelerated engine and no NUL in
 the read under binary default mode, each read is searched once for the one
 literal every selected line must contain, and only the lines it lands in go
 to the matcher; line numbers, offsets, the -m stop and the resume offset are
-kept as the ordinary path keeps them. Once 16 lines of a read hold the literal
+kept as the ordinary path keeps them. For C-locale `-i`, a required literal
+of at most 256 bytes uses the same chunk scan with ASCII case aliases in
+its shift table. The original matcher still checks each candidate record.
+Once 16 lines of a read hold the literal
 and they make up seven sixteenths of the bytes searched in it, the rest of the
 read takes the ordinary path. Inactive
 context history does not enter its storage region. EOF with no unfinished record
