@@ -1,0 +1,13 @@
+{"name":"folded-scan-byte-alias-shift","argv":["-i","NEEDLE","input"],"files":{"input":{"text":"junk!\n....NEeDlE\n"}},"section":"read"}
+{"name":"folded-scan-word-candidates","argv":["-iFw","needle","input"],"files":{"input":{"text":"xNEEDLE\n[NeEdLe]\nNEEDLEs\n"}},"section":"read"}
+{"name":"folded-scan-whole-candidates","argv":["-ix","needle","input"],"files":{"input":{"text":"xNEEDLE\nNeEdLe\n NEEDLE\n"}},"section":"read"}
+{"name":"folded-scan-regex-candidates","argv":["-iE","NeEdLe[0-9]","input"],"files":{"input":{"text":"nEeDlE!\nNEEDLE3\nNeEdLe \n"}},"section":"read"}
+{"name":"folded-scan-single-letter","argv":["-ic","x","input"],"files":{"input":{"parts":[{"text":"X\nx\n","repeat":64},{"text":"no\nX\n?\nx"}]}},"section":"read"}
+{"name":"folded-scan-exact-punctuation","argv":["-iF","C@?[","input"],"files":{"input":{"text":"c`?{\nc@?[\nc@_\n"}},"section":"read"}
+{"name":"folded-scan-dense-and-boundary","argv":["-ic","needle","input"],"files":{"input":{"parts":[{"text":"NeEdLe\n","repeat":14043},{"text":"NEEdLe crosses the read\n"},{"text":"nothing here\n","repeat":25},{"text":"last NEEDLE"}]}},"section":"read"}
+{"name":"folded-scan-carry-after-sparse-read","argv":["-i","needle","input"],"files":{"input":{"parts":[{"text":"junk!\n","repeat":16383},{"text":"...NEeDlE\n"},{"text":"junk!\n","repeat":16383},{"text":"last Needle"}]}},"section":"read"}
+{"name":"folded-scan-zero-records","argv":["-iz","needle","input"],"files":{"input":{"text":"NeE\u0000dLe\u0000stay\nNeEdLe\u0000miss\u0000LAST nEeDlE"}},"section":"read"}
+{"name":"folded-scan-binary-default","argv":["-i","needle","input"],"files":{"input":{"text":"junk!\nNEE\u0000DLE\nNeEdLe\n"}},"section":"read"}
+{"name":"folded-scan-binary-text","argv":["-ia","needle","input"],"files":{"input":{"text":"junk!\nNEE\u0000DLE\nNeEdLe\n"}},"section":"read"}
+{"name":"folded-scan-seek-after-match","argv":["-i","-m1","needle"],"files":{"input":{"text":"ignored\njunk!\nNeeDLE\nmiss\nNeEdLe\n"}},"stdin_file":"input","stdin_seek":8,"section":"read"}
+{"name":"folded-scan-utf8-fallback","argv":["-iF","étoile","input"],"files":{"input":{"text":"miss\nÉTOILE\nétoile\n"}},"env":{"LC_ALL":"C.UTF-8"},"section":"read"}
