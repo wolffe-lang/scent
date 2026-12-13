@@ -334,7 +334,8 @@ pub fn scan(
     // passed over unread; each candidate still goes through line_matches.
     let term = if flags.zero then 0 as byte else 10 as byte
     let needle = matcher.required_literal(re)
-    var literal_lines = needle.len > 0 &&
+    let folded_lines = re.folded.bytes.len > 0
+    var literal_lines = (folded_lines || needle.len > 0) &&
         !flags.invert &&
         !flags.context &&
         flags.before == 0 &&
@@ -347,7 +348,11 @@ pub fn scan(
         !flags.utf8 &&
         (env_get("SCENT_MATCH_ENGINE") else "") != "vm"
     for b in needle { if b == term { literal_lines = false } }
-    let shifts = if literal_lines then bytefind.literal_shifts(needle) else List[int]()
+    let shifts = if literal_lines && !folded_lines {
+        bytefind.literal_shifts(needle)
+    } else {
+        List[int]()
+    }
     // The unfinished record and the context ring live as long as this operand. A
     // block, not a region value: a region value is not freed at its last use.
     region storage {
@@ -396,7 +401,11 @@ pub fn scan(
                                 var hit_bytes = 0
                                 var fallback = false
                                 while pos <= last && !current.stop {
-                                    let hit = bytefind.find_literal(buf, pos, last, needle, shifts)
+                                    let hit = if folded_lines {
+                                        bytefind.find_folded_literal(buf, pos, last, re.folded)
+                                    } else {
+                                        bytefind.find_literal(buf, pos, last, needle, shifts)
+                                    }
                                     if hit < 0 { break }
                                     // The first line end from pos: past the hit, the hit's line
                                     // starts at pos and ends there, with no walk back. Before it,
