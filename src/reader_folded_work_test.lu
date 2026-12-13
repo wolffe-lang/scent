@@ -7,7 +7,14 @@ use out
 use re
 use reader
 
-fn check(syntax: str, patterns: List[List[byte]], utf8: bool, numbered: bool, hit: bool, want: int) -> bool {
+fn check(
+    syntax: str,
+    patterns: List[List[byte]],
+    utf8: bool,
+    numbered: bool,
+    hit: bool,
+    want: int,
+) -> bool {
     let args = if numbered then ["-iqn", "needle"] else ["-iq", "needle"]
     let options = opts.parse_locale(args, false, utf8)
     var diagnostics = re.diagnostics_new()
@@ -18,7 +25,12 @@ fn check(syntax: str, patterns: List[List[byte]], utf8: bool, numbered: bool, hi
         utf8,
         mut diagnostics,
     ) else |_| { assert(false, "valid pattern refused"); return false }
-    assert(options.status == 0 && diagnostics.items.len == 0)
+    assert(
+        options.status < 0 &&
+            options.quiet &&
+            options.number == numbered &&
+            diagnostics.items.len == 0,
+    )
     let path = "tests/fixtures/folded-scan.txt"
     let fd = fs_open(path) else |_| { assert(false, "cannot open folded-scan.txt"); return false }
     let info = fs_fstat(fd) else |_| { assert(false, "cannot stat folded-scan.txt"); return false }
@@ -27,7 +39,9 @@ fn check(syntax: str, patterns: List[List[byte]], utf8: bool, numbered: bool, hi
     let result = reader.scan(options, compiled, fd, path, false, mut grouped, mut writer, info)
     fs_close(fd) else |_| { assert(false, "cannot close folded-scan.txt") }
     if result.error || result.matched != hit || result.line_checks != want {
-        print("FAIL reader-folded-work syntax={syntax} utf8={utf8} numbered={numbered} patterns={patterns.len} matched={result.matched} want_match={hit} checks={result.line_checks} want_checks={want}")
+        print(
+            "FAIL reader-folded-work syntax={syntax} utf8={utf8} numbered={numbered} patterns={patterns.len} matched={result.matched} want_match={hit} checks={result.line_checks} want_checks={want}",
+        )
         return false
     }
     true
