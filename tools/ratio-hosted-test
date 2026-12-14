@@ -17,7 +17,7 @@ host before the engine runs. An engine running as root would otherwise make targ
 root-owned, on the first write under it (a toolchain fetch with no cache makes target/tmp),
 and this test, on the host, could not then make target/ratio-hosted.
 """
-import json, os, pathlib, shutil, statistics, subprocess, sys, tempfile
+import json, os, pathlib, runpy, shutil, statistics, subprocess, sys, tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 REPORT = 'REPORT ratio rows: hosted runner, not gated'
@@ -38,6 +38,21 @@ def row(name, scent_us, gnu_us):
     answer = {'status': 0, 'stdout_sha256': '0' * 64, 'stdout_bytes': 2, 'stderr_hex': ''}
     return {'name': name, 'samples': s, 'median': median, 'ratio': ratio('scent', 'gnu'),
             'aa': ratio('gnu-again', 'gnu'), 'tuples': {w: [dict(answer)] for w in s}, 'repeat_index': 0}
+
+
+def icase_limit_witness():
+    """A deterministic red control for the checked-in held -i ceiling."""
+    bounds = json.loads((ROOT / 'tests/icase-ratio-bounds.json').read_text())
+    check = runpy.run_path(str(ROOT / 'tools/ratio-check'))['check']
+    name = 'ratio-icase-100M'
+    # row() adds 10 us of system time. These are the census medians, not a live take.
+    report = {'runs': 5, 'cpus': [0, 2], 'rows': [row(name, 134044, 66546)]}
+    _, wrong, fails, invalid = check(report, bounds)
+    if wrong or invalid or len(fails) != 1 or not fails[0].startswith(f'FAIL {name}-cpu '):
+        print('FAIL ratio-icase-limit-witness: the 2.014x control must fail the held ceiling')
+        return False
+    print('PASS ratio-icase-limit-witness')
+    return True
 
 
 def launcher_makes_target():
@@ -62,7 +77,7 @@ def main():
     if os.environ.get('SCENT_IN_CONTAINER') == '1':
         print('STOP ratio-hosted-test runs on the host: it starts the container itself', flush=True)
         return 2
-    if not launcher_makes_target():
+    if not icase_limit_witness() or not launcher_makes_target():
         return 1
     engine = os.environ.get('SCENT_ENGINE', 'podman')
     if shutil.which(engine) is None and not os.path.isfile(engine):

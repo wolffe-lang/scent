@@ -1,0 +1,5 @@
+{
+  "note": "Acceptance bar for the sparse 100 MiB C-locale -c -i NEEDLE row, not a calibrated ceiling. Hosted timing is reported, not gated.",
+  "margin": {"cpu": 0.03},
+  "ceilings": {"ratio-icase-100M-cpu": 1.8}
+}
