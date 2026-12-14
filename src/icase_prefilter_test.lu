@@ -1,0 +1,32 @@
+//! member: false
+
+use fixed
+use matcher
+use re
+
+fn required(syntax: str, pattern: str, utf8: bool) -> List[byte] {
+    var diagnostics = re.diagnostics_new()
+    let compiled = matcher.compile(
+        [pattern.bytes()],
+        syntax,
+        fixed.Flags { ignore_case: true, word: false, whole: false, terminator: 10 as byte },
+        utf8,
+        mut diagnostics,
+    ) else |_| { assert(false, "valid ignore-case pattern refused"); return List[byte]() }
+    matcher.required_literal(compiled)
+}
+
+fn main() {
+    let literal = required("G", "NEEDLE", false)
+    assert(literal.len == 6, "icase-chunk-needle: C-locale BRE must expose its folded needle")
+    assert(literal[0] == 110 as byte && literal[5] == 101 as byte)
+    let exact = required("F", "[A^Z]", false)
+    assert(exact.len == 5 && exact[0] == 91 as byte && exact[1] == 97 as byte && exact[2] == 94 as byte)
+    assert(required("E", "ne+dle [0-9]{3} IN", false).len >= 2)
+    assert(required("E", "NEEDLE|THREAD", false).len == 0)
+    assert(required("G", "", false).len == 0)
+    assert(required("F", "A", false).len == 0)
+    assert(required("G", "NEEDLE", true).len == 0)
+    assert(required("F", "ÉTÉ", true).len == 0)
+    print("PASS icase-chunk-needle")
+}
