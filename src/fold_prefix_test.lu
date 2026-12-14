@@ -1,0 +1,53 @@
+//! member: false
+
+use re
+
+fn covers(pattern: str, text: str) {
+    let table = re.folded_prefix([pattern.bytes()], 10 as byte)
+    assert(table.len > 0, "no prefix for {pattern}")
+    let buf = ".........{text}".bytes()
+    for start in 0..10 {
+        assert(re.find_folded_prefix(buf, start, 12, table) == -1)
+        assert(re.find_folded_prefix(buf, start, 13, table) == 9, "missed {text}")
+    }
+}
+
+fn main() {
+    covers("ÉTÉ", "été")
+    covers("ΔΊΚΗ", "δίκη")
+    covers("ЁЖ", "ёж")
+    covers("ÅNGER", "ånger")
+    covers("ΣΣ", "ςσ")
+    covers("ВВ", "ᲀв")
+    covers("ᲀВ", "вᲀ")
+    covers("中A", "中a")
+    covers("𐐀", "𐐨")
+    covers("aBcD", "AbCd")
+    let lf = 10 as byte
+    assert(re.folded_prefix(["long".bytes(), "a".bytes()], lf).len == 0)
+    assert(re.folded_prefix(["".bytes()], lf).len == 0)
+    assert(re.folded_prefix(["ᲀa".bytes()], lf).len == 0)
+    assert(re.folded_prefix(["Ab\nCd".bytes()], lf).len == 0)
+    assert(re.folded_prefix(["Ab\x00Cd".bytes()], 0 as byte).len == 0)
+    assert(re.folded_prefix([[255 as byte, 65 as byte, 65 as byte, 65 as byte]], lf).len == 0)
+    let table = re.folded_prefix(["abAa".bytes(), "Bbba".bytes()], lf)
+    let buf = "ababAbAaBbBaab".bytes()
+    for lo in 0..buf.len + 1 {
+        for hi in lo..buf.len + 1 {
+            var want = -1
+            var i = lo
+            while i + 4 <= hi {
+                if table[256 + buf[i] as int] & 1 != 0 &&
+                    table[256 + buf[i + 1] as int] & 2 != 0 &&
+                    table[256 + buf[i + 2] as int] & 4 != 0 &&
+                    table[256 + buf[i + 3] as int] & 8 != 0 {
+                    want = i
+                    break
+                }
+                i += 1
+            }
+            assert(re.find_folded_prefix(buf, lo, hi, table) == want, "overlap {lo}..{hi}")
+        }
+    }
+    print("PASS folded-prefix")
+}

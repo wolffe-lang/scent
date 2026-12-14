@@ -1,0 +1,87 @@
+//! Necessary byte conditions for the first four bytes of a folded fixed
+//! string. The scalar matcher, not this filter, decides every candidate.
+
+// Each set bit is an offset (0..3) where this scalar could begin. Mark
+// each byte at all such offsets and return the possible next offsets.
+fn mark_encoding(mut masks: List[int], cp: int, starts: int) -> int {
+    var width = 1
+    var lead = cp
+    if cp >= 65536 {
+        width = 4
+        lead = 240 + cp / 262144
+    } else if cp >= 2048 {
+        width = 3
+        lead = 224 + cp / 4096
+    } else if cp >= 128 {
+        width = 2
+        lead = 192 + cp / 64
+    }
+    masks[lead] |= starts
+    var value = cp
+    var i = width - 1
+    while i > 0 {
+        masks[128 + value % 64] |= (starts << i) & 15
+        value /= 64
+        i -= 1
+    }
+    (starts << width) & 15
+}
+
+/// Project each scalar and its whole measured case class onto byte
+/// positions. Union, never intersect, even for folds of different widths.
+/// Any spelling shorter than four bytes disables the filter for all patterns.
+pub fn folded_prefix(patterns: List[List[byte]], term: byte) -> List[int] {
+    if patterns.len == 0 { return List[int]() }
+    var masks = zeros(256)
+    for pattern in patterns {
+        var starts = 1
+        var at = 0
+        while starts != 0 {
+            if at == pattern.len { return List[int]() }
+            let (cp, width) = next(pattern, at, pattern.len)
+            if cp > 1114111 { return List[int]() }
+            var offsets = mark_encoding(mut masks, cp, starts)
+            var i = fold_start(cp)
+            while i < FOLD_COUNT && packed(FOLD_DATA, i * 6, 3) == cp {
+                let other = packed(FOLD_DATA, i * 6 + 3, 3)
+                offsets |= mark_encoding(mut masks, other, starts)
+                i += 1
+            }
+            starts = offsets
+            at += width
+        }
+    }
+    if masks[term as int] != 0 { return List[int]() }
+    // First half: distance from the tail to the rightmost possible
+    // occurrence (four if absent). Second half: all possible positions.
+    var table = zeros(512)
+    for b in 0..256 {
+        var distance = 4
+        for i in 0..4 {
+            if masks[b] & 1 << i != 0 { distance = 3 - i }
+        }
+        table[b] = distance
+        table[b + 256] = masks[b]
+    }
+    table
+}
+
+/// Return a candidate prefix start in [from,hi), or -1. A positive shift
+/// skips only starts that cannot put this byte anywhere in the prefix.
+pub fn find_folded_prefix(buf: List[byte], from: int, hi: int, table: List[int]) -> int {
+    var at = from + 3
+    while at < hi {
+        let distance = table[buf[at] as int]
+        if distance == 0 {
+            if table[256 + buf[at - 3] as int] & 1 != 0 &&
+                table[256 + buf[at - 2] as int] & 2 != 0 &&
+                table[256 + buf[at - 1] as int] & 4 != 0 {
+                return at - 3
+            }
+            at += 1
+        } else {
+            at += distance
+        }
+    }
+    -1
+}
