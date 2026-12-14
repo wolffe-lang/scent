@@ -32,7 +32,7 @@ def main():
         taskset.chmod(0o755)
         python = bin_dir / 'python3'
         python.write_text(f'#!{sys.executable}\n' + '''import json,os,sys
-if sys.argv[1:3] in (['-I','tools/measure.py'], ['-I',os.getcwd()+'/tools/measure.py']):
+if sys.argv[1:3] == ['-I','tools/measure.py']:
     print(json.dumps([os.environ.get('PINNED_CPUS'), *sys.argv[3:]]))
 ''')
         python.chmod(0o755)

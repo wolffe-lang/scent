@@ -10,6 +10,7 @@ if [ "${SCENT_IN_CONTAINER:-}" != 1 ]; then
 fi
 ulimit -c 0
 python3 -I ci/tiers-test.py
+python3 -I tools/measure-affinity-test.py
 python3 -I tools/check-public-text --self-test
 # The container may see the mounted checkout as another user's: trust it for this
 # check's own git calls only.
@@ -35,6 +36,6 @@ tools/oracle --bin target/release/scent
 tools/re-ci
 tools/mkscent target/mkscent
 tools/oracle --bin target/mkscent/scent --capture-reference target/pax-reference.json.gz
-python3 -I tools/measure.py --memory-only
+taskset -c "${SCENT_CPUS:-0-3}" python3 -I tools/measure.py --memory-only
 tools/speed-ci
 printf 'PASS ct05 whole joined gate; SKIP=0\n'

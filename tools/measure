@@ -5,4 +5,4 @@ SCENT_ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$SCENT_ROOT"
 if [ "${SCENT_IN_CONTAINER:-}" != 1 ]; then exec tools/in-container tools/measure "$@"; fi
 tools/speed-ci
-exec python3 -I tools/measure.py "$@"
+exec taskset -c "${SCENT_CPUS:-0-3}" python3 -I tools/measure.py "$@"
