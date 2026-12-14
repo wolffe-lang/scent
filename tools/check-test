@@ -83,4 +83,5 @@ for f in src/*_test.lu; do
         fail=1
     fi
 done
+python3 -I tools/utf8-work-test.py || fail=1
 exit $fail
