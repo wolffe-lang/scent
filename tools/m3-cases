@@ -63,6 +63,8 @@ for name, args, data in [
  ('dense', ['-Fi', *fixed], {'parts': [{'text': 'été\n', 'repeat': 64}, {'text': 'no\nёж\n'}]}),
  ('short', ['-Fi', *fixed, '-e', 'É'], {'text': 'é\nÉ\nΔίκη\n'}),
  ('empty', ['-Fi', *fixed, '-e', ''], {'text': 'é\n\nX\n'}),
+ ('invalid-first', ['-Fi', *fixed], b('été'.encode() + b'\xff\n')),
+ ('invalid-second', ['-Fi', *fixed], b('été\nёж'.encode() + b'\xff\n')),
  ('invalid', ['-Fi', *fixed], b(b'\xff\n' + 'été\nёж'.encode() + b'\xff\n')),
  ('text', ['-Fia', *fixed], b(b'\xff\n' + 'été\nёж'.encode() + b'\xff\n')),
  ('binary', ['-Fi', *fixed], {'text': 'noise\0été\n'}),
