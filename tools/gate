@@ -36,6 +36,6 @@ tools/oracle --bin target/release/scent
 tools/re-ci
 tools/mkscent target/mkscent
 tools/oracle --bin target/mkscent/scent --capture-reference target/pax-reference.json.gz
-taskset -c "${SCENT_CPUS:-0-3}" python3 -I tools/measure.py --memory-only
+python3 -I tools/measure.py --memory-only
 tools/speed-ci
 printf 'PASS ct05 whole joined gate; SKIP=0\n'

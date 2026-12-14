@@ -6,4 +6,4 @@ cd "$SCENT_ROOT"
 if [ "${SCENT_IN_CONTAINER:-}" != 1 ]; then exec tools/in-container tools/measure "$@"; fi
 python3 -I tools/measure-affinity-test.py
 tools/speed-ci
-exec taskset -c "${SCENT_CPUS:-0-3}" python3 -I tools/measure.py "$@"
+exec python3 -I tools/measure.py "$@"
