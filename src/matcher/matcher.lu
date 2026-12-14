@@ -98,11 +98,15 @@ pub fn required_literal(compiled: Matcher) -> List[byte] {
     var found = List[byte]()
     if compiled.syntax == "F" {
         let f = compiled.literal
-        if f.patterns.len != 1 || f.flags.ignore_case && f.patterns[0].bytes.len < 2 { return found }
+        if f.patterns.len != 1 || f.flags.ignore_case && f.patterns[0].bytes.len < 2 {
+            return found
+        }
         return copy f.patterns[0].bytes
     }
     let r = compiled.regular
-    if compiled.syntax == "U" || r.options.utf8 || r.filters.len != 1 ||
+    if compiled.syntax == "U" ||
+        r.options.utf8 ||
+        r.filters.len != 1 ||
         r.options.icase && r.filters[0].units.len < 2 {
         return found
     }

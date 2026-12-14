@@ -97,12 +97,12 @@ pub fn find_folded_literal(
     var at = from + tail
     while at < hi {
         let b = buf[at] as int
-        if (b | bit) == last {
+        if b | bit == last {
             let start = at - tail
             var i = 0
             while i < tail {
                 let unit = needle[i] as int
-                if ((buf[start + i] as int) | case_bit(unit)) != unit { break }
+                if buf[start + i] as int | case_bit(unit) != unit { break }
                 i += 1
             }
             if i == tail { return start }

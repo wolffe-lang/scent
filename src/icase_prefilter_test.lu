@@ -21,7 +21,12 @@ fn main() {
     assert(literal.len == 6, "icase-chunk-needle: C-locale BRE must expose its folded needle")
     assert(literal[0] == 110 as byte && literal[5] == 101 as byte)
     let exact = required("F", "[A^Z]", false)
-    assert(exact.len == 5 && exact[0] == 91 as byte && exact[1] == 97 as byte && exact[2] == 94 as byte)
+    assert(
+        exact.len == 5 &&
+            exact[0] == 91 as byte &&
+            exact[1] == 97 as byte &&
+            exact[2] == 94 as byte,
+    )
     assert(required("E", "ne+dle [0-9]{3} IN", false).len >= 2)
     assert(required("E", "NEEDLE|THREAD", false).len == 0)
     assert(required("G", "", false).len == 0)

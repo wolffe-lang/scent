@@ -20,8 +20,18 @@ fn slow(buf: List[byte], from: int, hi: int, needle: List[byte]) -> int {
 fn main() {
     // Raw high bytes and the punctuation pairs 32 apart must stay distinct.
     // Exercise both the tail test and interior verification against every byte.
-    for unit in [97 as byte, 122 as byte, 64 as byte, 96 as byte, 91 as byte, 123 as byte,
-                 95 as byte, 127 as byte, 192 as byte, 224 as byte] {
+    for unit in [
+        97 as byte,
+        122 as byte,
+        64 as byte,
+        96 as byte,
+        91 as byte,
+        123 as byte,
+        95 as byte,
+        127 as byte,
+        192 as byte,
+        224 as byte,
+    ] {
         let first = [unit, 97 as byte]
         let last = [97 as byte, unit]
         let first_shifts = bytefind.folded_shifts(first)
@@ -30,8 +40,13 @@ fn main() {
             let x = n as byte
             let ab = [x, 65 as byte]
             let ba = [65 as byte, x]
-            assert(bytefind.find_folded_literal(ab, 0, 2, first, first_shifts) == slow(ab, 0, 2, first))
-            assert(bytefind.find_folded_literal(ba, 0, 2, last, last_shifts) == slow(ba, 0, 2, last))
+            assert(
+                bytefind.find_folded_literal(ab, 0, 2, first, first_shifts) ==
+                    slow(ab, 0, 2, first),
+            )
+            assert(
+                bytefind.find_folded_literal(ba, 0, 2, last, last_shifts) == slow(ba, 0, 2, last),
+            )
         }
     }
     // Overlap: the two spellings need the same shift or the first valid span
@@ -40,9 +55,12 @@ fn main() {
     for text in ["ab", "aba", "abba", "bab", "ab\x00", "@a", "`a", "zz"] {
         let needle = text.bytes()
         let shifts = bytefind.folded_shifts(needle)
-        for hi in 0..(buf.len + 1) {
-            for from in 0..(hi + 1) {
-                assert(bytefind.find_folded_literal(buf, from, hi, needle, shifts) == slow(buf, from, hi, needle))
+        for hi in 0..buf.len + 1 {
+            for from in 0..hi + 1 {
+                assert(
+                    bytefind.find_folded_literal(buf, from, hi, needle, shifts) ==
+                        slow(buf, from, hi, needle),
+                )
             }
         }
     }
