@@ -60,3 +60,54 @@ pub fn find_literal(
     }
     -1
 }
+
+// Only a lowercase ASCII letter in the compiled needle has a second spelling.
+fn case_bit(unit: int) -> int {
+    if unit >= 97 && unit <= 122 then 32 else 0
+}
+
+/// Horspool shifts for a needle already folded to lowercase ASCII. Index by
+/// the original input byte, so skipping doesn't fold each byte under the tail.
+pub fn folded_shifts(needle: List[byte]) -> List[int] {
+    var shifts = List[int]()
+    for b in 0..256 { (mut shifts).push(needle.len) }
+    var i = 0
+    while i + 1 < needle.len {
+        let unit = needle[i] as int
+        let shift = needle.len - i - 1
+        shifts[unit] = shift
+        shifts[unit ^ case_bit(unit)] = shift
+        i += 1
+    }
+    shifts
+}
+
+/// Like find_literal, for a nonempty lowercase ASCII-folded needle and its
+/// folded_shifts table. Punctuation and high bytes still compare exactly.
+pub fn find_folded_literal(
+    buf: List[byte],
+    from: int,
+    hi: int,
+    needle: List[byte],
+    shifts: List[int],
+) -> int {
+    let tail = needle.len - 1
+    let last = needle[tail] as int
+    let bit = case_bit(last)
+    var at = from + tail
+    while at < hi {
+        let b = buf[at] as int
+        if (b | bit) == last {
+            let start = at - tail
+            var i = 0
+            while i < tail {
+                let unit = needle[i] as int
+                if ((buf[start + i] as int) | case_bit(unit)) != unit { break }
+                i += 1
+            }
+            if i == tail { return start }
+        }
+        at += shifts[b]
+    }
+    -1
+}
