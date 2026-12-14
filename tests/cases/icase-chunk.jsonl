@@ -3,9 +3,9 @@
 {"name":"icase-chunk-whole","argv":["-iFx","NEEDLE","data"],"files":{"data":{"parts":[{"text":"nope\n","repeat":19660},{"text":" NEE"},{"text":"dLE split\nfoo\nNeEdLe nEEDle on one line\n"},{"text":"qNEEDLEq\n"},{"text":"needle"}]}}}
 {"name":"icase-chunk-max","argv":["-im2","NEEDLE","data"],"files":{"data":{"parts":[{"text":"nope\n","repeat":19660},{"text":" NEE"},{"text":"dLE split\nfoo\nNeEdLe nEEDle on one line\n"},{"text":"qNEEDLEq\n"},{"text":"needle"}]}}}
 {"name":"icase-chunk-seek","argv":["-im1","NEEDLE","-"],"files":{"data":{"parts":[{"text":"nope\n","repeat":19660},{"text":" NEE"},{"text":"dLE split\nfoo\nNeEdLe nEEDle on one line\n"},{"text":"qNEEDLEq\n"},{"text":"needle"}]}},"stdin_file":"data"}
-{"name":"icase-chunk-mandatory","argv":["-iE","Needle [0-9]+$","data"],"files":{"data":"needle a\nNEEdle 23\nXneeDle 1x\nNO\n"}}
-{"name":"icase-chunk-punct","argv":["-iF","a[A@Z]","data"],"files":{"data":"A[a@z]\na{a@z]\na[a`z]\na[A@z}\n"}}
+{"name":"icase-chunk-mandatory","argv":["-iE","Needle [0-9]+$","data"],"files":{"data":{"text":"needle a\nNEEdle 23\nXneeDle 1x\nNO\n"}}}
+{"name":"icase-chunk-punct","argv":["-iF","a[A@Z]","data"],"files":{"data":{"text":"A[a@z]\na{a@z]\na[a`z]\na[A@z}\n"}}}
 {"name":"icase-chunk-nul","argv":["-izF","Ab\ncD","data"],"files":{"data":{"parts":[{"text":"Ab\n"},{"text":"CD\u0000"},{"text":"Ab\u0000Cd\u0000"},{"text":"ab\ncd\nAB\ncD\u0000"},{"text":"aB\ncd"}]}}}
-{"name":"icase-chunk-binary","argv":["-iF","NEEDLE","data"],"files":{"data":"no\u0000prefix NeEdLe\u0000tail\n"}}
+{"name":"icase-chunk-binary","argv":["-iF","NEEDLE","data"],"files":{"data":{"text":"no\u0000prefix NeEdLe\u0000tail\n"}}}
 {"name":"icase-chunk-dense","argv":["-ic","NEEDLE","data"],"files":{"data":{"parts":[{"text":"NEEDLE\n","repeat":32},{"text":"noise\n","repeat":20000},{"text":"NeEdLe\n"}]}}}
-{"name":"icase-chunk-utf8","argv":["-iE","été|δίκη|ёж|ånger","data"],"files":{"data":"ÉTÉ\néte\nΔΊΚΗ\nЁЖ\nÅNGER\nANGER\n"},"env":{"LC_ALL":"C.UTF-8"}}
+{"name":"icase-chunk-utf8","argv":["-iE","été|δίκη|ёж|ånger","data"],"files":{"data":{"text":"ÉTÉ\néte\nΔΊΚΗ\nЁЖ\nÅNGER\nANGER\n"}},"env":{"LC_ALL":"C.UTF-8"}}
