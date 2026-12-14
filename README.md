@@ -41,7 +41,7 @@ The M2 generator adds **3,392 cases**: 2,000 shared-tree walk/filter rows,
 reviewed-gap and UTF-8 locale rows. Before the focused ignore-case search cases,
 the C-locale matrix reported
 **9,707 C-locale agreements + 111 published differences + 9 upstream-blocked**.
-The former explicit UTF-8 refusal is now an agreement. A further **38,946
+The former explicit UTF-8 refusal is now an agreement. A further **38,960
 UTF-8 cases** include every inherited case and generated scalar, encoding-error
 and consistency witnesses. The earlier run covered **48,763 cases**:
 **47,972 agree, 772 published differences, 18 upstream-blocked, one environment
@@ -49,7 +49,9 @@ difference, zero unapproved differences and zero not-yet rows**. Of the publishe
 differences, 550 cover the two UTF-8 consistency rules below: 480 case-fold
 rows and 70 dot-span rows. Eleven focused ignore-case search cases cover mixed
 case, chunk boundaries, word and whole-line checks, binary data and UTF-8.
-The UTF-8 generator runs a copy of each focused case in that locale.
+The UTF-8 generator runs a copy of each focused case in that locale. Fourteen
+additional fixed-string cases cover multilingual prefixes, folds that change
+width, sparse and dense input, split records and binary suppression.
 The reviewed cases are not counted as agreement. Input and pattern-file
 bytes remain arbitrary bytes; non-UTF-8 filesystem names have the exact
 upstream-blocked witness below, not a locale exception.
@@ -260,15 +262,22 @@ took them to 2.1, 2.2 and 1.9. Searching each read for the pattern's one
 required literal took the literal row to 1.10 times GNU's CPU, the regular
 expression to 0.98 and the many-files row to 1.75 (worst calibration readings
 1.105, 0.979 and 1.756), on the one held block, in the C locale, and only
-where nothing but the selected lines is counted or printed; in a UTF-8 locale
-every line takes the ordinary path and gains nothing, and costs about 35 more
-instructions than before, 0.5 % (counted on one Mac, not timed). Where most
+where nothing but the selected lines is counted or printed. Where most
 lines hold the literal, searching for it first costs more than visiting every
 line, so a read falls back to the ordinary path; the rows that do read 2.4 to
 3.6 % over the code before the search. Their ceilings, like every other, are
 this code's own worst reading on two days times 1.03, which puts dense's about
 5.7 % over the code before the search: a ceiling at 3 % over it would leave
 0.3 % for noise.
+
+The UTF-8 `-Fi` ratio is a separate regular-file workload, not a pipe-output
+measurement. `tools/speed-ci` also runs `tools/ratio --rows ratio-icase-utf8-100M
+--output target/ratio-utf8-icase.json --bounds tests/utf8-icase-ratio-bounds.json`.
+It checks the original bytes of 2,482 selected lines in a 104,882,494-byte
+file against GNU and against the fixture generator. The 2.5× CPU limit is a
+regression guard for this row, not a two-day calibration or a new bound on
+any other workload. `tools/check-test` separately counts trie visits, decodes
+and folds on a smaller input, without timing or changing the shipped binary.
 
 System calls per file are held exactly, not by a ratio.
 `tools/ratio-syscalls` counts every call of each ratio row with strace in the
@@ -389,8 +398,17 @@ the read under binary default mode, each read is searched once for the one
 literal every selected line must contain, and only the lines it lands in go
 to the matcher. For `-i`, the literal must be at least two bytes long; each
 ASCII letter gives both cases the same skip distance, without folding the
-read buffer. Line numbers, offsets, the -m stop and the resume offset are
-kept as the ordinary path keeps them. Once 16 lines of a read hold the literal
+read buffer.
+
+Under the same output restrictions, UTF-8 `-Fi` without `-w` or `-x` can
+skip complete records even with multiple patterns. A four-byte filter marks
+every possible byte at each position across the measured case classes. It
+tracks all possible offsets when a fold changes the encoded width. If any
+spelling is too short or a prefix cannot be proved, matching stays on the
+ordinary path. A prefix hit only identifies a candidate: the scalar matcher
+still checks the complete record, and output still uses the original bytes.
+Both searches preserve line numbers, offsets, the `-m` stop and the resume
+offset. Once 16 lines of a read contain candidates
 and they make up seven sixteenths of the bytes searched in it, the rest of the
 read takes the ordinary path. Inactive
 context history does not enter its storage region. EOF with no unfinished record
