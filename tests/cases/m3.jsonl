@@ -24494,6 +24494,17 @@
 {"name":"utf8-not-yet-directory-prefix-0","argv":["-F","-d","rea","x"],"stdin":"x\nx\na\nb\nx\n","section":"cli","env":{"LC_ALL":"C.UTF-8"}}
 {"name":"utf8-not-yet-directory-prefix-1","argv":["-F","-d","rec","x"],"stdin":"x\nx\na\nb\nx\n","section":"cli","env":{"LC_ALL":"C.UTF-8"}}
 {"name":"utf8-not-yet-directory-prefix-2","argv":["-F","-d","s","x"],"stdin":"x\nx\na\nb\nx\n","section":"cli","env":{"LC_ALL":"C.UTF-8"}}
+{"name":"utf8-icase-chunk-carry","argv":["-i","NEEDLE","data"],"files":{"data":{"parts":[{"text":"nope\n","repeat":19660},{"text":" NEE"},{"text":"dLE split\nfoo\nNeEdLe nEEDle on one line\n"},{"text":"qNEEDLEq\n"},{"text":"needle"}]}},"env":{"LC_ALL":"C.UTF-8"}}
+{"name":"utf8-icase-chunk-word","argv":["-iwc","NEEDLE","data"],"files":{"data":{"parts":[{"text":"nope\n","repeat":19660},{"text":" NEE"},{"text":"dLE split\nfoo\nNeEdLe nEEDle on one line\n"},{"text":"qNEEDLEq\n"},{"text":"needle"}]}},"env":{"LC_ALL":"C.UTF-8"}}
+{"name":"utf8-icase-chunk-whole","argv":["-iFx","NEEDLE","data"],"files":{"data":{"parts":[{"text":"nope\n","repeat":19660},{"text":" NEE"},{"text":"dLE split\nfoo\nNeEdLe nEEDle on one line\n"},{"text":"qNEEDLEq\n"},{"text":"needle"}]}},"env":{"LC_ALL":"C.UTF-8"}}
+{"name":"utf8-icase-chunk-max","argv":["-im2","NEEDLE","data"],"files":{"data":{"parts":[{"text":"nope\n","repeat":19660},{"text":" NEE"},{"text":"dLE split\nfoo\nNeEdLe nEEDle on one line\n"},{"text":"qNEEDLEq\n"},{"text":"needle"}]}},"env":{"LC_ALL":"C.UTF-8"}}
+{"name":"utf8-icase-chunk-seek","argv":["-im1","NEEDLE","-"],"files":{"data":{"parts":[{"text":"nope\n","repeat":19660},{"text":" NEE"},{"text":"dLE split\nfoo\nNeEdLe nEEDle on one line\n"},{"text":"qNEEDLEq\n"},{"text":"needle"}]}},"stdin_file":"data","env":{"LC_ALL":"C.UTF-8"}}
+{"name":"utf8-icase-chunk-mandatory","argv":["-iE","Needle [0-9]+$","data"],"files":{"data":{"text":"needle a\nNEEdle 23\nXneeDle 1x\nNO\n"}},"env":{"LC_ALL":"C.UTF-8"}}
+{"name":"utf8-icase-chunk-punct","argv":["-iF","a[A@Z]","data"],"files":{"data":{"text":"A[a@z]\na{a@z]\na[a`z]\na[A@z}\n"}},"env":{"LC_ALL":"C.UTF-8"}}
+{"name":"utf8-icase-chunk-nul","argv":["-izF","Ab\ncD","data"],"files":{"data":{"parts":[{"text":"Ab\n"},{"text":"CD\u0000"},{"text":"Ab\u0000Cd\u0000"},{"text":"ab\ncd\nAB\ncD\u0000"},{"text":"aB\ncd"}]}},"env":{"LC_ALL":"C.UTF-8"}}
+{"name":"utf8-icase-chunk-binary","argv":["-iF","NEEDLE","data"],"files":{"data":{"text":"no\u0000prefix NeEdLe\u0000tail\n"}},"env":{"LC_ALL":"C.UTF-8"}}
+{"name":"utf8-icase-chunk-dense","argv":["-ic","NEEDLE","data"],"files":{"data":{"parts":[{"text":"NEEDLE\n","repeat":32},{"text":"noise\n","repeat":20000},{"text":"NeEdLe\n"}]}},"env":{"LC_ALL":"C.UTF-8"}}
+{"name":"utf8-icase-chunk-utf8","argv":["-iE","\u00e9t\u00e9|\u03b4\u03af\u03ba\u03b7|\u0451\u0436|\u00e5nger","data"],"files":{"data":{"text":"\u00c9T\u00c9\n\u00e9te\n\u0394\u038a\u039a\u0397\n\u0401\u0416\n\u00c5NGER\nANGER\n"}},"env":{"LC_ALL":"C.UTF-8"}}
 {"name":"utf8-live-line-before-eof","argv":["-F","--line-buffered","x"],"section":"read","stream":true,"env":{"LC_ALL":"C.UTF-8"}}
 {"name":"utf8-same-input-output-0","argv":["-F","x","input"],"section":"read","files":{"input":{"text":"x\nx\n"}},"stdout":"input","stdout_file":"input","env":{"LC_ALL":"C.UTF-8"}}
 {"name":"utf8-same-input-output-1","argv":["-F","-c","x","input"],"section":"read","files":{"input":{"text":"x\nx\n"}},"stdout":"input","stdout_file":"input","env":{"LC_ALL":"C.UTF-8"}}

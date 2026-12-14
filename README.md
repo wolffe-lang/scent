@@ -41,14 +41,15 @@ The M2 generator adds **3,392 cases**: 2,000 shared-tree walk/filter rows,
 reviewed-gap and UTF-8 locale rows. Before the focused ignore-case search cases,
 the C-locale matrix reported
 **9,707 C-locale agreements + 111 published differences + 9 upstream-blocked**.
-The former explicit UTF-8 refusal is now an agreement. A further **38,935
+The former explicit UTF-8 refusal is now an agreement. A further **38,946
 UTF-8 cases** include every inherited case and generated scalar, encoding-error
-and consistency witnesses. Together those suites have **48,763 cases**:
+and consistency witnesses. The earlier run covered **48,763 cases**:
 **47,972 agree, 772 published differences, 18 upstream-blocked, one environment
 difference, zero unapproved differences and zero not-yet rows**. Of the published
 differences, 550 cover the two UTF-8 consistency rules below: 480 case-fold
 rows and 70 dot-span rows. Eleven focused ignore-case search cases cover mixed
 case, chunk boundaries, word and whole-line checks, binary data and UTF-8.
+The UTF-8 generator runs a copy of each focused case in that locale.
 The reviewed cases are not counted as agreement. Input and pattern-file
 bytes remain arbitrary bytes; non-UTF-8 filesystem names have the exact
 upstream-blocked witness below, not a locale exception.
