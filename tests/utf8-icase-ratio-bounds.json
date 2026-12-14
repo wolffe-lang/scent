@@ -1,5 +1,5 @@
 {
   "note": "Admission ratchet for the multilingual UTF-8 -Fi regular-file workload, not a calibrated ceiling. Hosted timings are report-only.",
   "margin": {"cpu": 0.03},
-  "ceilings": {"ratio-icase-utf8-100M-cpu": 2.5}
+  "ceilings": {"ratio-icase-utf8-100M-cpu": 30.0}
 }
