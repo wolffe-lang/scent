@@ -49,6 +49,28 @@ for raw in [bytes([n]) for n in range(128,256)]+[bytes.fromhex('eda080'),bytes.f
  for index,pattern in enumerate(patterns):
   for syntax,icase in itertools.product(['-G','-E'],[False,True]):
    add('malformed-bracket-'+raw.hex()+'-'+str(index)+'-'+syntax[1:]+'-'+str(int(icase)),[syntax,'-a','-o']+(['-i'] if icase else []),pattern,data)
+# Complete records use the folded byte-prefix filter. Split the first
+# multibyte character across a 96 KiB read, and leave the final line open.
+fixed = ['-e', 'ÉTÉ', '-e', 'ΔΊΚΗ', '-e', 'ЁЖ', '-e', 'ÅNGER']
+sparse = {'text': 'une étoile\nδίκη θεός\nété\nЁЖ\nÅnger\nÉTude\n'}
+carry = {'parts': [{'text': 'x\n', 'repeat': 49151}, {'text': ' été\nnoise\nёж\nÅNGER'}]}
+for name, args, data in [
+ ('multi', ['-Fi', *fixed], sparse),
+ ('carry', ['-Fi', *fixed], carry),
+ ('limit', ['-Fim2', *fixed], carry),
+ ('count', ['-Fic', *fixed], sparse),
+ ('zero', ['-Fiz', *fixed], {'text': 'δίκη\0\0été\nёж\0ånger'}),
+ ('dense', ['-Fi', *fixed], {'parts': [{'text': 'été\n', 'repeat': 64}, {'text': 'no\nёж\n'}]}),
+ ('short', ['-Fi', *fixed, '-e', 'É'], {'text': 'é\nÉ\nΔίκη\n'}),
+ ('empty', ['-Fi', *fixed, '-e', ''], {'text': 'é\n\nX\n'}),
+ ('invalid', ['-Fi', *fixed], b(b'\xff\n' + 'été\nёж'.encode() + b'\xff\n')),
+ ('text', ['-Fia', *fixed], b(b'\xff\n' + 'été\nёж'.encode() + b'\xff\n')),
+ ('binary', ['-Fi', *fixed], {'text': 'noise\0été\n'}),
+ ('overlap', ['-Fi', 'αβαβ'], {'text': 'αβαγ\nααΒαΒ\nαβΑβΑΒ\n'}),
+ ('width', ['-Fi', 'ВВ'], {'text': 'ᲀв\nвᲀ\nᲀᲀ\n'}),
+ ('sigma', ['-Fi', 'ΣΣ'], {'text': 'σς\nσΣ\nςσ\n'}),
+]:
+ rows.append({'name':'m3-prefix-'+name, 'argv':args+['data'], 'files':{'data':data}, 'env':{'LC_ALL':'C.UTF-8'}})
 path=ROOT/'tests/cases/m3.jsonl'
 path.write_text(''.join(json.dumps(r,separators=(',',':'))+'\n' for r in rows))
 print('M3 cases',len(rows),'including',len(added),'closure-only directed edges')
