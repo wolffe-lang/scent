@@ -483,9 +483,6 @@ pub fn scan(
                                     at = last + 1
                                     continue
                                 }
-                                // A stopped search must not fall through and emit
-                                // the first record of this window a second time.
-                                break
                             }
                         }
                         at = bytefind.next_end(buf, at, term, current.binary && flags.binary == 0)
