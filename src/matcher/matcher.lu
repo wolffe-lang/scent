@@ -9,6 +9,7 @@ pub struct Matcher {
     syntax: str,
     literal: fixed.Matcher,
     regular: re.Regex,
+    utf8_prefix: List[int],
 }
 
 /// Reusable execution storage, allocated outside the line loop.
@@ -79,6 +80,11 @@ pub fn compile(
         syntax: if syntax == "F" && utf8 then "U" else syntax,
         literal: literal,
         regular: regular,
+        utf8_prefix: if syntax == "F" && utf8 && flags.ignore_case && !flags.word && !flags.whole {
+            re.folded_prefix(patterns, flags.terminator)
+        } else {
+            List[int]()
+        },
     }
 }
 

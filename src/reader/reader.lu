@@ -322,15 +322,16 @@ pub fn scan(
         flags.listing == 0 &&
         !flags.quiet &&
         (!flags.only || flags.invert)
-    // Candidate lines by a whole-chunk search for the pattern's one required
-    // literal, where nothing but the selected lines is ever printed or counted:
+    // Search whole chunks for a required C literal or a UTF-8 fixed prefix
+    // where nothing but the selected lines is ever printed or counted:
     // no inversion, context (even zero lines of it: its separators need line
     // numbers), line or byte numbers, spans, colour or line
-    // buffering, C locale, and the accelerated engine. Every other line is
+    // buffering, and the accelerated engine. Every other line is
     // passed over unread; each candidate still goes through line_matches.
     let term = if flags.zero then 0 as byte else 10 as byte
     let needle = matcher.required_literal(re)
-    var literal_lines = needle.len > 0 &&
+    let utf8_lines = re.utf8_prefix.len > 0
+    var literal_lines = (needle.len > 0 || utf8_lines) &&
         !flags.invert &&
         !flags.context &&
         flags.before == 0 &&
@@ -340,10 +341,9 @@ pub fn scan(
         !flags.offset &&
         !flags.colors.enabled &&
         !flags.line_buffered &&
-        !flags.utf8 &&
         (env_get("SCENT_MATCH_ENGINE") else "") != "vm"
     for b in needle { if b == term { literal_lines = false } }
-    let shifts = if !literal_lines {
+    let shifts = if !literal_lines || utf8_lines {
         List[int]()
     } else if flags.ignore_case {
         bytefind.folded_shifts(needle)
@@ -398,7 +398,9 @@ pub fn scan(
                                 var hit_bytes = 0
                                 var fallback = false
                                 while pos <= last && !current.stop {
-                                    let hit = if flags.ignore_case {
+                                    let hit = if utf8_lines {
+                                        utf8.find_folded_prefix(buf, pos, last, re.utf8_prefix)
+                                    } else if flags.ignore_case {
                                         bytefind.find_folded_literal(buf, pos, last, needle, shifts)
                                     } else {
                                         bytefind.find_literal(buf, pos, last, needle, shifts)
@@ -424,6 +426,10 @@ pub fn scan(
                                         if flags.quiet || flags.listing != 0 {
                                             current.stop = true
                                         } else if !flags.count {
+                                            if invalid_output(flags, buf, start, end, name, mut writer) {
+                                                current.stop = true
+                                                break
+                                            }
                                             out.group(mut writer, flags)
                                             out.line(
                                                 mut writer,
