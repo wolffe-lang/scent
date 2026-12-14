@@ -67,7 +67,7 @@ for name, args, data in [
  ('text', ['-Fia', *fixed], b(b'\xff\n' + 'été\nёж'.encode() + b'\xff\n')),
  ('binary', ['-Fi', *fixed], {'text': 'noise\0été\n'}),
  ('overlap', ['-Fi', 'αβαβ'], {'text': 'αβαγ\nααΒαΒ\nαβΑβΑΒ\n'}),
- ('width', ['-Fi', 'ВВ'], {'text': 'ᲀв\nвᲀ\nᲀᲀ\n'}),
+ ('width', ['-Fi', 'ȺȺ'], {'text': 'ⱥȺ\nȺⱥ\nⱥⱥ\n'}),
  ('sigma', ['-Fi', 'ΣΣ'], {'text': 'σς\nσΣ\nςσ\n'}),
 ]:
  rows.append({'name':'m3-prefix-'+name, 'argv':args+['data'], 'files':{'data':data}, 'env':{'LC_ALL':'C.UTF-8'}})

@@ -76,6 +76,14 @@ def run(tmp, full):
     path = tmp / 'fold-utf8.txt'
     expected, hits = fixture(path, full)
     env = dict(os.environ, LC_ALL='C.UTF-8', SCENT_MATCH_ENGINE='auto')
+    # A published asymmetric GNU edge: scent uses its measured closure in
+    # both directions. The first scalar's width can be two or three bytes.
+    special = 'ᲀв\nвᲀ\nᲀᲀ\n'.encode()
+    for engine in ('auto', 'vm'):
+        check = subprocess.run([exe, '-Fi', 'ВВ'], input=special, capture_output=True,
+                               env=dict(env, SCENT_MATCH_ENGINE=engine), check=True)
+        if check.stdout != special:
+            raise ValueError('utf8-work: inconsistent cross-width fold in ' + engine)
     result = subprocess.run([exe, *ARGS, path], env=env, capture_output=True, check=True)
     if result.stdout != expected:
         raise ValueError('utf8-work: selected bytes differ')
