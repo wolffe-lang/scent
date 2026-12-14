@@ -38,15 +38,17 @@ exhaustive short malformed patterns, and bounded regular/backreference costs.
 The M2 generator adds **3,392 cases**: 2,000 shared-tree walk/filter rows,
 18 edge and five self-output rows, 1,152 original colour/environment rows,
 120 glob-syntax rows, and 97 additional byte-pattern, tty, colour-edge,
-reviewed-gap and UTF-8 locale rows. The complete CLI matrix reports
+reviewed-gap and UTF-8 locale rows. Before the focused ignore-case search cases,
+the C-locale matrix reported
 **9,707 C-locale agreements + 111 published differences + 9 upstream-blocked**.
 The former explicit UTF-8 refusal is now an agreement. A further **38,935
 UTF-8 cases** include every inherited case and generated scalar, encoding-error
-and consistency witnesses. The complete matrix has **48,763 cases**:
+and consistency witnesses. Together those suites have **48,763 cases**:
 **47,972 agree, 772 published differences, 18 upstream-blocked, one environment
 difference, zero unapproved differences and zero not-yet rows**. Of the published
 differences, 550 cover the two UTF-8 consistency rules below: 480 case-fold
-rows and 70 dot-span rows.
+rows and 70 dot-span rows. Eleven focused ignore-case search cases cover mixed
+case, chunk boundaries, word and whole-line checks, binary data and UTF-8.
 The reviewed cases are not counted as agreement. Input and pattern-file
 bytes remain arbitrary bytes; non-UTF-8 filesystem names have the exact
 upstream-blocked witness below, not a locale exception.
@@ -384,7 +386,9 @@ is counted or printed (no -v, no context of any width, no -n, -b, -o, colour
 or --line-buffered), in the C locale, with the accelerated engine and no NUL in
 the read under binary default mode, each read is searched once for the one
 literal every selected line must contain, and only the lines it lands in go
-to the matcher; line numbers, offsets, the -m stop and the resume offset are
+to the matcher. For `-i`, the literal must be at least two bytes long; each
+ASCII letter gives both cases the same skip distance, without folding the
+read buffer. Line numbers, offsets, the -m stop and the resume offset are
 kept as the ordinary path keeps them. Once 16 lines of a read hold the literal
 and they make up seven sixteenths of the bytes searched in it, the rest of the
 read takes the ordinary path. Inactive
