@@ -111,3 +111,15 @@ with tempfile.TemporaryDirectory() as tmp:
         assert checker(r, b, env) == want, (r.name, b.name, 'GITHUB_ACTIONS' in env, want)
         assert ratio['check_bounds'](r, b, env=env, stdout=subprocess.DEVNULL) == want, ('tools/ratio', r.name, want)
 print('PASS exit status 0/1/75 from tools/ratio-check and through tools/ratio --bounds')
+
+# The regular-file UTF-8 workload has its own admission ratchet. Reproduce
+# the old CPU medians exactly (row() adds ten microseconds of system time).
+utf8 = 'ratio-icase-utf8-100M'
+limits = json.loads((root / 'tests/utf8-icase-ratio-bounds.json').read_text())
+for cpu, expected in [(1849221, 1), (78637, 0)]:
+    sample = row(utf8, cpu - 10, 78627, 78806)
+    _, wrong, fails, invalid = check(dict(valid, rows=[sample]), limits)
+    if wrong or invalid or [line.split()[1] for line in fails] != [utf8 + '-cpu'] * expected:
+        print('FAIL ratio-utf8-icase-limit-witness')
+        sys.exit(1)
+print('PASS ratio-utf8-icase-limit-witness')
