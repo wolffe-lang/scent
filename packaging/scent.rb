@@ -4,7 +4,7 @@
 class Scent < Formula
   desc "Byte-oriented grep in wolf, held to GNU grep 3.12, with terminal colour"
   homepage "https://github.com/wolffe-lang/scent"
-  url "https://github.com/wolffe-lang/scent/archive/refs/tags/v0.2.1.tar.gz"
+  url "https://github.com/wolffe-lang/scent/archive/refs/tags/v0.2.0.tar.gz"
   sha256 "SHA256-OF-THE-TAG-ARCHIVE"
   license "GPL-3.0-or-later"
   depends_on "llvm" => :build
