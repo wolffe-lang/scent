@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — 0.2.1
+## 0.2.1 — 2026-12-15
 
 - In the C locale, `-i` uses a case-folded literal to skip chunks that cannot match. On a sparse 100 MiB count benchmark, median CPU time went from 2.03 to 0.94 times that of GNU grep 3.12.
 
