@@ -426,7 +426,14 @@ pub fn scan(
                                         if flags.quiet || flags.listing != 0 {
                                             current.stop = true
                                         } else if !flags.count {
-                                            if invalid_output(flags, buf, start, end, name, mut writer) {
+                                            if invalid_output(
+                                                flags,
+                                                buf,
+                                                start,
+                                                end,
+                                                name,
+                                                mut writer,
+                                            ) {
                                                 current.stop = true
                                                 break
                                             }

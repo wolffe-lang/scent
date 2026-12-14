@@ -20,11 +20,11 @@ fn mark_encoding(mut masks: List[int], cp: int, starts: int) -> int {
     var value = cp
     var i = width - 1
     while i > 0 {
-        masks[128 + value % 64] |= (starts << i) & 15
+        masks[128 + value % 64] |= starts << i & 15
         value /= 64
         i -= 1
     }
-    (starts << width) & 15
+    starts << width & 15
 }
 
 /// Project each scalar and its whole measured case class onto byte
