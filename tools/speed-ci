@@ -14,3 +14,6 @@ python3 -I tools/ratio-check-test
 python3 -I tools/ratio-syscalls-test
 # Ratio rows: CPU and resident size against GNU in this same run, on two cores.
 taskset -c "${SCENT_RATIO_CPUS:-0,2}" python3 -I tools/ratio --output target/ratio.json --bounds tests/ratio-bounds.json
+# Separate from the calibrated C workloads and their unchanged ceilings.
+taskset -c "${SCENT_RATIO_CPUS:-0,2}" python3 -I tools/ratio --rows ratio-icase-utf8-100M \
+    --output target/ratio-utf8-icase.json --bounds tests/utf8-icase-ratio-bounds.json

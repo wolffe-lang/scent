@@ -10,6 +10,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
+FIXTURE_SHA256 = 'a54d2b9ecda37a98172205e8c429551e59921bbab4bdc146eb7377f9adc65f03'
 ARGS = ['-Fi', '-e', 'ÉTÉ', '-e', 'ΔΊΚΗ', '-e', 'ЁЖ', '-e', 'ÅNGER']
 MISSES = ('une planète et une étoile dans le ciel\nήλιος φῶς και βουνό\n'
           'ветер и снег за окном\nsølv, sjø og snø nordpå\n一二三 角と葉\n').encode()
@@ -49,15 +50,19 @@ def fixture(path, full):
     expected = bytearray()
     with path.open('wb') as out:
         i = 0
-        while out.tell() < (100 << 20) if full else i < 4:
+        while i < (2482 if full else 4):
             hit = HITS[i % len(HITS)]
             out.write(unit)
             out.write(hit)
             expected.extend(hit)
             i += 1
     if full:
-        digest = hashlib.sha256(path.read_bytes()).hexdigest()
-        assert digest == 'a54d2b9ecda37a98172205e8c429551e59921bbab4bdc146eb7377f9adc65f03', digest
+        h = hashlib.sha256()
+        with path.open('rb') as inp:
+            for chunk in iter(lambda: inp.read(1 << 20), b''):
+                h.update(chunk)
+        digest = h.hexdigest()
+        assert digest == FIXTURE_SHA256, digest
         print(f'INPUT fold-utf8.txt matches={i} sha256={digest}')
     return expected, i
 
