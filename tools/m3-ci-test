@@ -14,7 +14,7 @@ for name,c in inherited.items():
  assert cases[clone['name']]==clone
 reviews=json.loads((root/'tests/m3-divergences.json').read_text())
 counts=collections.Counter(r.get('class','inherited') for r in reviews.values())
-assert counts=={'gnu-inconsistent':550,'environment':1,'inherited':120,'withheld-line':7},counts
+assert counts=={'gnu-inconsistent':550,'environment':1,'inherited':120,'withheld-line':8},counts
 for name,r in reviews.items():
  assert r['case_sha256']==hashlib.sha256(json.dumps(cases[name],sort_keys=True,separators=(',',':')).encode()).hexdigest(),name
  assert r['gnu']!=r['scent']
@@ -26,4 +26,4 @@ for name in ['m3-ci-test','check-ctype-regen']:
  assert 'tools/'+name in workflow and 'tools/'+name in gate
 assert '--capture-reference target/pax-reference.json.gz' in workflow and '--capture-reference target/pax-reference.json.gz' in gate
 assert '--replay-reference target/pax-reference.json.gz' in (root/'tools/pax-posture').read_text()
-print('PASS M3 floors: 39,034 rows; 550 inconsistent, 120 inherited, one environment, 7 beside a withheld line; all identities exact')
+print('PASS M3 floors: 39,034 rows; 550 inconsistent, 120 inherited, one environment, 8 beside a withheld line; all identities exact')

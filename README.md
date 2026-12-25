@@ -53,7 +53,7 @@ The UTF-8 generator runs a copy of each focused case in that locale. Sixteen
 additional fixed-string cases cover multilingual prefixes, folds that change
 width, sparse and dense input, split records and binary suppression.
 Sixty-four UTF-8 cases put a line or span that is not valid UTF-8 among valid matches,
-under line numbers, context, `-o`, `-v`, `-m`, `-I` and several files. Seven more hold
+under line numbers, context, `-o`, `-v`, `-m`, `-I` and several files. Eight more hold
 reviewed differences [beside such a line](#beside-a-line-that-is-not-valid-utf-8).
 The reviewed cases are not counted as agreement. Input and pattern-file
 bytes remain arbitrary bytes; non-UTF-8 filesystem names have the exact
@@ -331,8 +331,8 @@ sent; both are kept in the history at commit 277c212.
 
 In a UTF-8 locale both programs leave out a line or `-o` span that is not valid
 UTF-8, print one message for the file and go on. scent prints every selected
-line GNU prints, with the same message and status, but some context lines and
-`--` separators beside the withheld line differ. In the commands, `patterns` is
+line GNU prints, with the same message and status, but some context lines,
+`--` separators and, in one case, a line number differ beside the withheld line. In the commands, `patterns` is
 made by `printf '\377\nneedle\n' > patterns`.
 
 | Input, for `printf` | `LC_ALL=C.UTF-8 grep` with | GNU 3.12 | scent |
@@ -344,10 +344,12 @@ made by `printf '\377\nneedle\n' > patterns`.
 | `\377 needle\nq\nneedle\n` | `-noA2 -f patterns` | `3:needle\n` | `--\n3:needle\n` |
 | `q\nneedle \377\nneedle \377\n` | `-noA1 -f patterns` | `2:needle\n--\n3:needle\n` | `2:needle\n3:needle\n` |
 | `q \377\nq`, no final newline | `-nvB2 needle` | `--\n2:q\n` | `2:q\n` |
+| `needle \377\nneedle \377`, no final newline | `-noB1 -f patterns` | `1:needle\n--\n3:needle\n` | `1:needle\n--\n2:needle\n` |
 
 In the first two, GNU prints lines that come before a withheld match although
 only lines after a match were asked for; in the third it repeats part of a
-context line. The rest are the place of `--`. The cases are `m3-withheld-*`; if
+context line. In the last, GNU gives the second of two lines the number 3. The rest
+are the place of `--`. The cases are `m3-withheld-*`; if
 either program's answer changes, the gate fails.
 
 ### Blocked upstream: invocation names, byte argv and byte paths

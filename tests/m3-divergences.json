@@ -12685,5 +12685,23 @@
       0,
       ""
     ]
+  },
+  "m3-withheld-line-number": {
+    "rule": "withheld-line-neighbours",
+    "class": "withheld-line",
+    "reason": "GNU numbers an unterminated last line one too high after a withheld span",
+    "case_sha256": "9813c3b89c3a97d86ed850dfe2c7de1ef37d19427750c999726b10875080f713",
+    "gnu": [
+      "313a6e6565646c650a2d2d0a333a6e6565646c650a",
+      "677265703a20646174613a2062696e6172792066696c65206d6174636865730a",
+      0,
+      ""
+    ],
+    "scent": [
+      "313a6e6565646c650a2d2d0a323a6e6565646c650a",
+      "677265703a20646174613a2062696e6172792066696c65206d6174636865730a",
+      0,
+      ""
+    ]
   }
 }
