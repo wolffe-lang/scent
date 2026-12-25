@@ -355,9 +355,10 @@ line number. In the commands, `patterns` is made by
    span before it was withheld.
 
 The cases are the reviewed ones among `m3-withheld-*`; if either program's answer
-changes, the gate fails. In larger input, from about 11 KB, the lines of the
-first kind no longer start at the first line, and from a pipe GNU's own answer
-can change between two runs of one command. No case can hold that.
+changes, the gate fails. In larger input the lines of the first kind start
+somewhere past the first line: measured in a regular file of 107 KB, not in one
+of 83 KB, and through a pipe already at 35 KB. Through a pipe GNU's own answer
+can change between two runs of one command, so no case holds these.
 
 ### Blocked upstream: invocation names, byte argv and byte paths
 
