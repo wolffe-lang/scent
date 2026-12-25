@@ -12559,5 +12559,131 @@
       0,
       ""
     ]
+  },
+  "m3-withheld-context-before": {
+    "rule": "withheld-line-neighbours",
+    "class": "withheld-line",
+    "reason": "GNU prints unselected lines before a withheld match as trailing context",
+    "case_sha256": "cbd734881e63b1f5cc15c18029a2a1fe4fccba6942762c1290b358ad87907cee",
+    "gnu": [
+      "312d710a",
+      "677265703a20646174613a2062696e6172792066696c65206d6174636865730a",
+      0,
+      ""
+    ],
+    "scent": [
+      "",
+      "677265703a20646174613a2062696e6172792066696c65206d6174636865730a",
+      0,
+      ""
+    ]
+  },
+  "m3-withheld-context-between": {
+    "rule": "withheld-line-neighbours",
+    "class": "withheld-line",
+    "reason": "GNU prints unselected lines before a withheld match as trailing context",
+    "case_sha256": "154b90bf457de76c5b21e553bb7c29f311996c197ab9996b0f972c702a825dc5",
+    "gnu": [
+      "313a6e6565646c6520610a322d710a2d2d0a332d710a",
+      "677265703a20646174613a2062696e6172792066696c65206d6174636865730a",
+      0,
+      ""
+    ],
+    "scent": [
+      "313a6e6565646c6520610a322d710a2d2d0a",
+      "677265703a20646174613a2062696e6172792066696c65206d6174636865730a",
+      0,
+      ""
+    ]
+  },
+  "m3-withheld-context-repeated": {
+    "rule": "withheld-line-neighbours",
+    "class": "withheld-line",
+    "reason": "GNU prints a span of a context line again after withholding a later span of it",
+    "case_sha256": "82ac8acb9595f696b279960835bcc1037a1ffa595743c171eccd006e669bbe4e",
+    "gnu": [
+      "322d6e6565646c650a322d6e6565646c650a",
+      "677265703a20646174613a2062696e6172792066696c65206d6174636865730a",
+      0,
+      ""
+    ],
+    "scent": [
+      "322d6e6565646c650a",
+      "677265703a20646174613a2062696e6172792066696c65206d6174636865730a",
+      0,
+      ""
+    ]
+  },
+  "m3-withheld-separator-extra": {
+    "rule": "withheld-line-neighbours",
+    "class": "withheld-line",
+    "reason": "scent separates spans GNU joins",
+    "case_sha256": "9c04a625380ba7e5ce75f4757843cee6b9598cd16ba8d91a55fbc859a6096514",
+    "gnu": [
+      "333a6e6565646c650a",
+      "677265703a20646174613a2062696e6172792066696c65206d6174636865730a",
+      0,
+      ""
+    ],
+    "scent": [
+      "2d2d0a333a6e6565646c650a",
+      "677265703a20646174613a2062696e6172792066696c65206d6174636865730a",
+      0,
+      ""
+    ]
+  },
+  "m3-withheld-separator-extra-after": {
+    "rule": "withheld-line-neighbours",
+    "class": "withheld-line",
+    "reason": "scent separates spans GNU joins",
+    "case_sha256": "80d0999241e93ca6b51d392f55b111a27c9c555da7f025d41b711fbf2d3a3868",
+    "gnu": [
+      "333a6e6565646c650a",
+      "677265703a20646174613a2062696e6172792066696c65206d6174636865730a",
+      0,
+      ""
+    ],
+    "scent": [
+      "2d2d0a333a6e6565646c650a",
+      "677265703a20646174613a2062696e6172792066696c65206d6174636865730a",
+      0,
+      ""
+    ]
+  },
+  "m3-withheld-separator-missing": {
+    "rule": "withheld-line-neighbours",
+    "class": "withheld-line",
+    "reason": "GNU separates adjacent lines after a withheld span",
+    "case_sha256": "93694794393d409532f38faf3aa2c83ff17d7b5c11070219214e50393fc0f1e9",
+    "gnu": [
+      "323a6e6565646c650a2d2d0a333a6e6565646c650a",
+      "677265703a20646174613a2062696e6172792066696c65206d6174636865730a",
+      0,
+      ""
+    ],
+    "scent": [
+      "323a6e6565646c650a333a6e6565646c650a",
+      "677265703a20646174613a2062696e6172792066696c65206d6174636865730a",
+      0,
+      ""
+    ]
+  },
+  "m3-withheld-separator-missing-unterminated": {
+    "rule": "withheld-line-neighbours",
+    "class": "withheld-line",
+    "reason": "GNU separates an unterminated last line from the withheld line before it",
+    "case_sha256": "b17067f45c45d23445bc9c70df08f66278190d939d5f29f9b617b895eac47d41",
+    "gnu": [
+      "2d2d0a323a710a",
+      "677265703a20646174613a2062696e6172792066696c65206d6174636865730a",
+      0,
+      ""
+    ],
+    "scent": [
+      "323a710a",
+      "677265703a20646174613a2062696e6172792066696c65206d6174636865730a",
+      0,
+      ""
+    ]
   }
 }
