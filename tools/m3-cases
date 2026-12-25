@@ -167,6 +167,20 @@ for name, args, data in [
 # GNU's recorded answers, each naming the rules it supports; the oracle checks that GNU still gives them.
 for recording in sorted((ROOT/'tests/recordings').glob('*.json')):
  rows.extend(row['case'] for row in json.loads(recording.read_text())['rows'])
+
+# A search of whole reads for one literal: spellings of another width, a character cut by the
+# read's edge, bytes that only look like the literal, and lines around a match.
+cut = {'parts': [{'text': 'x\n', 'repeat': 49150}, {'text': 'an été\nnoise\n'}, {'text': 'y\n', 'repeat': 300}, {'text': 'ÉTÉ été'}]}
+for name, args, data in [
+ ('kelvin', ['-in', 'kelvin'], {'text': 'none\n\u212aelvin\nKELVIN\nkelvi\n'}),
+ ('long-s', ['-inC1', 'strasse'], {'text': 'none\n\u017ftra\u017f\u017fe\nSTRASSE\nstrase\n'}),
+ ('cherokee', ['-in', '\uab70\uab71\uab72'], {'text': '\u13a0\u13a1\u13a2\n\uab70\u13a1\uab72\n\u13a0\u13a1\n'}),
+ ('cut', ['-n', 'été'], cut),
+ ('cut-icase', ['-inC1', 'été'], cut),
+ ('cut-only', ['-onb', 'été'], cut),
+ ('lookalike', ['-ac', 'é'], b(b'\xc3\n\xa9\n\xc3\xa9\n\xe0\xc3\xa9\n\xc3\xc3\xa9\n\xe3\x83\xa9\n')),
+]:
+ rows.append({'name':'m3-search-'+name, 'argv':args+['data'], 'files':{'data':data}, 'env':{'LC_ALL':'C.UTF-8'}})
 path=ROOT/'tests/cases/m3.jsonl'
 path.write_text(''.join(json.dumps(r,separators=(',',':'))+'\n' for r in rows))
 print('M3 cases',len(rows),'including',len(added),'closure-only directed edges')
