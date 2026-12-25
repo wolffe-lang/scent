@@ -85,7 +85,6 @@ fn dfa_clear(mut ws: Workspace) {
 // A new read: states learnt so far stay. One that filled the cache on its own
 // kept only itself off the automaton, so the next one starts empty.
 fn dfa_next_read(mut ws: Workspace) {
-    if ws.dfa.full { dfa_clear(mut ws) }
     ws.dfa.carried = ws.dfa.entries > 0
 }
 
