@@ -182,7 +182,7 @@ fn dfa_matches(re: Regex, mut ws: Workspace, bytes: List[byte], lo: int, hi: int
 } {
     if !ws.dfa.enabled { return fallback }
     dfa_walk(re, mut ws, bytes, lo, hi) else |_| {
-        if !ws.dfa.carried { return fallback }
+        if true { return fallback }
         dfa_clear(mut ws)
         return dfa_walk(re, mut ws, bytes, lo, hi)?
     }
