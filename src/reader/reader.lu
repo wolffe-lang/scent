@@ -606,6 +606,9 @@ pub fn scan(
                         used = 0
                     }
                 }
+                if current.withheld && !st.withheld && flags.binary == 0 {
+                    eprint("{opts.program()}: {name}: binary file matches")
+                }
                 out.flush(mut writer)
                 grouped = writer.any_group
                 if writer.failed { error = true; current.stop = true }
@@ -614,9 +617,6 @@ pub fn scan(
         }
     }
     // After everything the file printed, once, whatever was withheld from it.
-    if st.withheld && flags.binary == 0 {
-        eprint("{opts.program()}: {name}: binary file matches")
-    }
     if stdin && st.matches >= flags.limit && flags.limit > 0 {
         let ignored = fs_seek(fd, base + st.resume, 0) else 0
     }
