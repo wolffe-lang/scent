@@ -85,7 +85,7 @@ pub fn text(mut o: Output, s: str) {
 /// leaves at once, so there they still go one by one.
 pub fn window(mut o: Output, b: List[byte], lo: int, hi: int) {
     var at = lo
-    if o.lines {
+    if o.lines && hi < lo {
         while at < hi { byte_put(mut o, b[at]); at += 1 }
         return
     }
