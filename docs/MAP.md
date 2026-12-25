@@ -169,8 +169,9 @@ checked; no library's locale table is imported. Dot excludes every nonscalar.
 The reader validates only emitted line/span windows for encoding-error
 binary suppression; matching, `-c`, `-q` and file lists do not incorrectly
 inherit whole-file invalidity. Such a line or span is withheld and the file goes
-on, as in GNU: it counts as printed for separators and `-m`, it ends the trailing
-context still owed, and one message a file follows the file's output. NUL's existing chunk-based binary behavior
+on, as in GNU: it counts for `-m` but not as printed when separators are placed, it
+ends the trailing context still owed, and one message a file follows the file's output.
+The README lists where separators and context beside it still differ from GNU's. NUL's existing chunk-based binary behavior
 is unchanged. `src/locale/` isolates environment precedence/codeset parsing;
 `opts.parse_locale` receives that choice before locale-dependent quoting.
 
