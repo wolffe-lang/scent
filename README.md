@@ -48,7 +48,7 @@ The M2 generator adds **3,392 cases**: 2,000 shared-tree walk/filter rows,
 reviewed-gap and UTF-8 locale rows. Before the focused ignore-case search cases,
 the C-locale matrix reported
 **9,707 C-locale agreements + 111 published differences + 9 upstream-blocked**.
-The former explicit UTF-8 refusal is now an agreement. A further **39,127
+The former explicit UTF-8 refusal is now an agreement. A further **39,129
 UTF-8 cases** include every inherited case and generated scalar, encoding-error
 and consistency witnesses. The earlier run covered **48,763 cases**:
 **47,972 agree, 772 published differences, 18 upstream-blocked, one environment
@@ -63,8 +63,9 @@ Sixty-four UTF-8 cases put a line or span that is not valid UTF-8 among valid ma
 under line numbers, context, `-o`, `-v`, `-m`, `-I` and several files. Eleven more cover
 what stands beside one; five of them are [reviewed differences](#beside-a-line-that-is-not-valid-utf-8).
 Thirty-five replay recorded GNU answers, each naming the rules it supports.
-Eight cases carry a class, an anchor, `-w`, `-x`, `-v` and a full state cache from one
-read or file to the next, with matches cut by the edge of a read.
+Ten cases carry a class, an anchor, `-w`, `-x`, `-v` and a full state cache from one
+read or file to the next, with matches cut by the edge of a read; two of them have
+lines that are not valid UTF-8 in several reads.
 The reviewed cases are not counted as agreement. Input and pattern-file
 bytes remain arbitrary bytes; non-UTF-8 filesystem names have the exact
 upstream-blocked witness below, not a locale exception.
