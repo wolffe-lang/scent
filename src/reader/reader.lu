@@ -224,7 +224,15 @@ fn emit(
                 let span = matcher.next_span(re, mut ws, buf, lo, hi, from) else |_| { break }
                 if span.hi > span.lo {
                     if withhold(flags, buf, span.lo, span.hi, mut st) {
-                        if flags.after > 0 { st.last = st.number }
+                        // -o prints no context, but which lines count as passed still
+                        // decides the next separator. As recorded from GNU 3.12: with
+                        // leading context, every line before this one; then the trailing
+                        // context, counted from the last line passed, not from this one.
+                        if flags.before > 0 { st.last = st.number - 1 }
+                        let gap = st.number - st.last
+                        let moved = if gap < flags.after then gap else flags.after
+                        st.last += moved
+                        st.trailing = flags.after - moved
                         return
                     }
                     out.line(
