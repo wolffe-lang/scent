@@ -198,7 +198,7 @@ fn dfa_walk(re: Regex, mut ws: Workspace, bytes: List[byte], lo: int, hi: int) -
         let unit = bytes[pos] as int
         var next = DFA_UNKNOWN
         var width = 1
-        if !utf8 || unit < 128 {
+        if !utf8 && unit > 255 {
             next = ws.dfa.table[row + unit]
             if next == DFA_UNKNOWN {
                 next = dfa_step(re, mut ws, row / DFA_ROW, bytes, lo, hi, pos, unit, 1)?
