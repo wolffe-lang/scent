@@ -4,7 +4,7 @@ import collections,hashlib,json,pathlib,subprocess,sys
 root=pathlib.Path(__file__).resolve().parent.parent
 subprocess.run([sys.executable,'-I',str(root/'tools/m3-cases')],check=True)
 rows=[json.loads(x) for x in (root/'tests/cases/m3.jsonl').read_text().splitlines()]
-assert len(rows)==39037,len(rows)
+assert len(rows)==39072,len(rows)
 cases={c['name']:c for c in rows};assert len(cases)==len(rows)
 inherited={c['name']:c for p in (root/'tests/cases').glob('*.jsonl') if p.name!='m3.jsonl' for c in map(json.loads,p.read_text().splitlines())}
 assert len(inherited)==9839 and sum(c['name'].startswith('utf8-') for c in rows)==9838
@@ -21,9 +21,14 @@ for name,r in reviews.items():
  if r.get('class')=='gnu-inconsistent':assert r['rule']=='utf8-consistency' and (root/r['witness']).is_file()
  if r.get('class')=='withheld-line':assert name.startswith('m3-withheld-') and r['rule']=='withheld-line-neighbours' and r['gnu'][1:]==r['scent'][1:]
  if r.get('class')=='environment':assert name=='m3-environment-absent-locale' and r['rule']=='installed-locales'
+recording=json.loads((root/'tests/recordings/withheld-lines.json').read_text())
+support=collections.Counter(rule for row in recording['rows'] for rule in row['rules'])
+assert len(recording['rows'])==35 and set(support)==set(recording['rules']) and min(support.values())>=2,support
+for row in recording['rows']:assert cases[row['case']['name']]==row['case'] and row['case']['name'] not in reviews
+print('PASS recordings: 35 rows, every one of',len(support),'rules rests on two or more')
 workflow=(root/'.github/workflows/ci.yml').read_text();gate=(root/'tools/gate').read_text()
 for name in ['m3-ci-test','check-ctype-regen']:
  assert 'tools/'+name in workflow and 'tools/'+name in gate
 assert '--capture-reference target/pax-reference.json.gz' in workflow and '--capture-reference target/pax-reference.json.gz' in gate
 assert '--replay-reference target/pax-reference.json.gz' in (root/'tools/pax-posture').read_text()
-print('PASS M3 floors: 39,037 rows; 550 inconsistent, 120 inherited, one environment, 5 beside a withheld line; all identities exact')
+print('PASS M3 floors: 39,072 rows; 550 inconsistent, 120 inherited, one environment, 5 beside a withheld line; all identities exact')

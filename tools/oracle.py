@@ -117,7 +117,8 @@ def launch(binary, c, work, bindir):
         if terminal is not None:os.close(terminal)
         stop_writers.set()
         for t in writers:t.join(timeout=0.1)
-exact_review=runpy.run_path(str(ROOT/'tools/oracle-review.py'))['exact_review']
+review_tools=runpy.run_path(str(ROOT/'tools/oracle-review.py'));exact_review=review_tools['exact_review']
+recordings={row['case']['name']:row['gnu'] for file in sorted((ROOT/'tests/recordings').glob('*.json')) for row in json.loads(file.read_text())['rows']}
 reviews=json.loads((ROOT/'tests/divergences.json').read_text())
 reviews.update(json.loads((ROOT/'tests/m3-divergences.json').read_text()) if (ROOT/'tests/m3-divergences.json').exists() else {})
 field_reviews=json.loads((ROOT/'tests/field-divergences.json').read_text()) if a.field else {}
@@ -188,6 +189,10 @@ for c in selected:
             if c.get('stdout')=='input':(work/c['stdout_file']).write_bytes(data(c['files'][c['stdout_file']]))
             results.append(launch(binary,c,work,bindir))
         g,s=results
+        # A rule rests on its recorded answers: GNU must still give them.
+        if name in recordings and not a.field and review_tools['result_tuple'](g)!=recordings[name]:
+            counts['stale-review']+=1
+            print('STALE RECORDING',name,'GNU',repr(g),flush=True)
         if a.capture_reference:
             captured['cases'][name]={'case_sha256':hashlib.sha256(json.dumps(c,sort_keys=True,separators=(',',':')).encode()).hexdigest(), 'result':[g[0].hex(),g[1].hex(),g[2],g[3].hex()]}
         shape=c.get('shape')

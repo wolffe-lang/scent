@@ -164,6 +164,9 @@ for name, args, data in [
  files={'data':b(data)}
  if 'patterns' in args:files['patterns']=b(b'\xff\nneedle\n')
  rows.append({'name':'m3-withheld-'+name, 'argv':args+['data'], 'files':files, 'env':{'LC_ALL':'C.UTF-8'}})
+# GNU's recorded answers, each naming the rules it supports; the oracle checks that GNU still gives them.
+for recording in sorted((ROOT/'tests/recordings').glob('*.json')):
+ rows.extend(row['case'] for row in json.loads(recording.read_text())['rows'])
 path=ROOT/'tests/cases/m3.jsonl'
 path.write_text(''.join(json.dumps(r,separators=(',',':'))+'\n' for r in rows))
 print('M3 cases',len(rows),'including',len(added),'closure-only directed edges')
