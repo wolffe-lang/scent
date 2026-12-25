@@ -464,6 +464,15 @@ GNU grep, gnulib, glibc regex, busybox and PCRE2 implementation sources are
 never read. GNU is the behavioral oracle except for the explicit,
 individually checked consistency decisions above.
 
+Rules of behaviour are derived from recorded outputs of the reference tool, GNU
+grep 3.12, kept with this repository's tests. The reference's source is never
+opened: a script fetches the archive and compiles it, only to make the program
+that is run. Each rule can be rechecked against its recordings. They are in
+`tests/recordings/`, where every recorded case names the rules it supports, and
+the oracle fails if GNU no longer gives a recorded answer. The rules for lines that are
+not valid UTF-8 are the first kept in this form; earlier ones rest on the oracle
+cases, which run GNU again each time.
+
 ## Licence
 
 GPL-3.0-or-later (`LICENSE`), with the wolf Training Data Permission
