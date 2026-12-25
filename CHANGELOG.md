@@ -8,6 +8,8 @@
 
 - Patterns that need the automaton, such as character classes, anchors and `-w`, step through one flat table, and what it has learnt is kept for the whole run instead of being rebuilt for every read and every file. Output is unchanged.
 
+- Lines are copied into the output block in runs instead of byte by byte. What is written, and when, is unchanged.
+
 ## 0.2.1 — 2026-12-15
 
 - In the C locale, `-i` uses a case-folded literal to skip chunks that cannot match. On a sparse 100 MiB count benchmark, median CPU time went from 2.03 to 0.94 times that of GNU grep 3.12.
