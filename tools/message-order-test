@@ -3,9 +3,10 @@
 
     tools/message-order-test [--bin target/release/scent] [--gnu .oracle/grep]
 
-The oracle compares the two streams apart, so it cannot see their order.
+The oracle compares the two streams apart, so it cannot see their order. The recorded answers in
+tests/recordings are replayed too: GNU and scent must both give the recorded single stream.
 """
-import argparse, os, pathlib, subprocess, tempfile
+import argparse, base64, json, os, pathlib, subprocess, tempfile
 
 root = pathlib.Path(__file__).resolve().parent.parent
 parser = argparse.ArgumentParser()
@@ -36,4 +37,18 @@ with tempfile.TemporaryDirectory(prefix='message-order-', dir=root / 'target') a
         ok = answers[0] == answers[1] and b'binary file matches\n' in answers[0][1]
         failed += not ok
         print(('PASS' if ok else 'FAIL') + ' message-order-' + name + ('' if ok else ' GNU %r scent %r' % tuple(a[1][-120:] for a in answers)), flush=True)
+    rows = json.loads((root / 'tests/recordings/withheld-lines.json').read_text())['rows']
+    for row in rows:
+        case = row['case']
+        for name, spec in case['files'].items():
+            pathlib.Path(work, name).write_bytes(base64.b64decode(spec['base64']))
+        answers = []
+        for binary in (args.gnu, args.bin):
+            p = subprocess.run(['grep', *case['argv']], executable=str((root / binary).resolve()), cwd=work, stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env={**case['env'], 'PATH': os.defpath})
+            answers.append((p.returncode, p.stdout.hex()))
+        want = (row['gnu'][2], row['one_stream'])
+        ok = answers == [want, want]
+        failed += not ok
+        print(('PASS ' if ok else 'FAIL ') + case['name'] + (' one stream' if ok else ' recorded %r GNU %r scent %r' % (want, *answers)), flush=True)
 raise SystemExit(int(failed != 0))
