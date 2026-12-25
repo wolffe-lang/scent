@@ -6,6 +6,8 @@
 
 - Write output when the pinned GNU build does: a regular file or a pipe in blocks of 4,096 bytes across files, pending output before each message, a terminal or --line-buffered line by line; a write that fails mid-run ends the run with one message, and one that fails before a message is reported, bare, when the run ends. scent's writes on the many-files row are held to GNU's exactly; add 47 oracle rows (and their UTF-8 clones) on when output reaches its descriptor. The cost gain is small: a write costs 0.2 to 0.4 µs on the held block, so this saves about 0.08 of GNU's time on the many-files row and 0.05 on the recursive workload.
 
+- Patterns that need the automaton, such as character classes, anchors and `-w`, step through one flat table, and what it has learnt is kept for the whole run instead of being rebuilt for every read and every file. Output is unchanged.
+
 ## 0.2.1 — 2026-12-15
 
 - In the C locale, `-i` uses a case-folded literal to skip chunks that cannot match. On a sparse 100 MiB count benchmark, median CPU time went from 2.03 to 0.94 times that of GNU grep 3.12.
