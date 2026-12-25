@@ -183,12 +183,14 @@ remain byte offsets for backreferences.
 
 The bounded lazy-DFA cache lives in `Workspace`, while immutable mandatory-literal
 proofs live in `Regex`. State-set simulation remains the fallback. Boolean
-selection caches sorted raw successor sets with exact decoded units plus
-start/end/word context. Assertion-free C programs use dense byte edges;
-UTF-8 and context-sensitive programs use bounded keyed edges. The program
+selection caches sorted raw successor sets. One flat table holds, for each
+state, the next state of every byte and the answer at the line's end; under
+UTF-8 only characters outside ASCII use bounded keyed edges, on exact decoded
+units. The line's start is a state of its own, and a state remembers whether a
+word character precedes it when the program asks. The program
 identity fixes class predicates, locale and fold closure. A full cache reruns
 the unchanged record through the original VM, never answers "no match".
-There are at most 128 states, 4,096 edges and 65,536 stored counters. Programs
+There are at most 128 states (twice that with word context), 4,096 edges and 65,536 stored counters. Programs
 above 2,048 instructions and any list containing a backreference stay on the
 original VM. All caches die with their chunk.
 
