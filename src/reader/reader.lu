@@ -614,7 +614,6 @@ pub fn scan(
     }
     // After everything the file printed, once, whatever was withheld from it.
     if st.withheld && flags.binary == 0 {
-        out.before_message(mut writer)
         eprint("{opts.program()}: {name}: binary file matches")
     }
     if stdin && st.matches >= flags.limit && flags.limit > 0 {
