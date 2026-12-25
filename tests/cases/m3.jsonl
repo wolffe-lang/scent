@@ -39024,3 +39024,10 @@
 {"name":"m3-bad-line-group-spans-zero","argv":["-noA0","-f","patterns","data"],"files":{"data":{"base64":"bmVlZGxlCnEg/wpuZWVkbGUg/wpuZWVkbGUg/wpxCg=="},"patterns":{"base64":"/wpuZWVkbGUK"}},"env":{"LC_ALL":"C.UTF-8"}}
 {"name":"m3-bad-line-group-invert","argv":["-nvC0","needle","data"],"files":{"data":{"base64":"bmVlZGxlCnEg/wpxCnEK"}},"env":{"LC_ALL":"C.UTF-8"}}
 {"name":"m3-bad-line-group-invert-runs","argv":["-nvB3","needle","data"],"files":{"data":{"base64":"cSD/CnEg/wpuZWVkbGUKcSD/CnEKcSD/CnEK"}},"env":{"LC_ALL":"C.UTF-8"}}
+{"name":"m3-withheld-context-before","argv":["-nA1","needle","data"],"files":{"data":{"base64":"cQpuZWVkbGUg/wo="}},"env":{"LC_ALL":"C.UTF-8"}}
+{"name":"m3-withheld-context-between","argv":["-nA1","needle","data"],"files":{"data":{"base64":"bmVlZGxlIGEKcQpxCm5lZWRsZSD/Cg=="}},"env":{"LC_ALL":"C.UTF-8"}}
+{"name":"m3-withheld-context-repeated","argv":["-nvoA2","-f","patterns","data"],"files":{"data":{"base64":"cQpuZWVkbGUg/yBuZWVkbGUK"},"patterns":{"base64":"/wpuZWVkbGUK"}},"env":{"LC_ALL":"C.UTF-8"}}
+{"name":"m3-withheld-separator-extra","argv":["-noB1","-f","patterns","data"],"files":{"data":{"base64":"cQr/IG5lZWRsZQpuZWVkbGUK"},"patterns":{"base64":"/wpuZWVkbGUK"}},"env":{"LC_ALL":"C.UTF-8"}}
+{"name":"m3-withheld-separator-extra-after","argv":["-noA2","-f","patterns","data"],"files":{"data":{"base64":"/yBuZWVkbGUKcQpuZWVkbGUK"},"patterns":{"base64":"/wpuZWVkbGUK"}},"env":{"LC_ALL":"C.UTF-8"}}
+{"name":"m3-withheld-separator-missing","argv":["-noA1","-f","patterns","data"],"files":{"data":{"base64":"cQpuZWVkbGUg/wpuZWVkbGUg/wo="},"patterns":{"base64":"/wpuZWVkbGUK"}},"env":{"LC_ALL":"C.UTF-8"}}
+{"name":"m3-withheld-separator-missing-unterminated","argv":["-nvB2","needle","data"],"files":{"data":{"base64":"cSD/CnE="}},"env":{"LC_ALL":"C.UTF-8"}}

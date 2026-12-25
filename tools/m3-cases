@@ -146,6 +146,20 @@ for name, args, data in [
  row={'name':'m3-bad-line-'+name, 'argv':args if 'data' in args else args+['data'], 'files':files, 'env':{'LC_ALL':'C.UTF-8'}}
  if name=='stdin-rest':row.update(argv=args,files={},stdin=b(data))
  rows.append(row)
+# Beside a withheld line GNU and scent still place some context lines and separators differently. Every
+# selected line is printed by both; each kind is held here to both exact answers, as a reviewed difference.
+for name, args, data in [
+ ('context-before', ['-nA1', 'needle'], b'q\nneedle \xff\n'),
+ ('context-between', ['-nA1', 'needle'], b'needle a\nq\nq\nneedle \xff\n'),
+ ('context-repeated', ['-nvoA2', '-f', 'patterns'], b'q\nneedle \xff needle\n'),
+ ('separator-extra', ['-noB1', '-f', 'patterns'], b'q\n\xff needle\nneedle\n'),
+ ('separator-extra-after', ['-noA2', '-f', 'patterns'], b'\xff needle\nq\nneedle\n'),
+ ('separator-missing', ['-noA1', '-f', 'patterns'], b'q\nneedle \xff\nneedle \xff\n'),
+ ('separator-missing-unterminated', ['-nvB2', 'needle'], b'q \xff\nq'),
+]:
+ files={'data':b(data)}
+ if 'patterns' in args:files['patterns']=b(b'\xff\nneedle\n')
+ rows.append({'name':'m3-withheld-'+name, 'argv':args+['data'], 'files':files, 'env':{'LC_ALL':'C.UTF-8'}})
 path=ROOT/'tests/cases/m3.jsonl'
 path.write_text(''.join(json.dumps(r,separators=(',',':'))+'\n' for r in rows))
 print('M3 cases',len(rows),'including',len(added),'closure-only directed edges')
