@@ -2,7 +2,7 @@
 
 ## Unreleased — 0.2.2
 
-- In a UTF-8 locale, a line that is not valid UTF-8 no longer hides the matches after it. scent printed `binary file matches` and stopped reading the file, with exit status 0; it now leaves out that line alone and goes on, and prints the message once, after the file's output, as GNU grep 3.12 does. Some context lines and `--` separators beside such a line still differ from GNU's; the README lists them.
+- In a UTF-8 locale, a line that is not valid UTF-8 no longer hides the matches after it. scent printed `binary file matches` and stopped reading the file, with exit status 0; it now leaves out that line alone and goes on, and prints the message once, after the file's output, as GNU grep 3.12 does. Some context lines beside such a line, and what surrounds an unterminated last line, still differ from GNU's; the README lists them.
 
 ## 0.2.1 — 2026-12-15
 
