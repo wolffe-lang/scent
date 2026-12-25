@@ -21,7 +21,14 @@ fn input(path: str) -> int ! {not_found, denied, io} {
     fs_open(path)?
 }
 
-fn scan(o: opts.Options, re: matcher.Matcher, path: str, mut state: State, mut writer: out.Output) {
+fn scan(
+    o: opts.Options,
+    re: matcher.Matcher,
+    mut ws: matcher.Workspace,
+    path: str,
+    mut state: State,
+    mut writer: out.Output,
+) {
     let name = if path == "-" then o.label else path
     let fd = input(path) else |_| {
         let code = os_error()
@@ -58,7 +65,17 @@ fn scan(o: opts.Options, re: matcher.Matcher, path: str, mut state: State, mut w
             return
         }
     }
-    let result = reader.scan(o, re, fd, name, path == "-", mut state.grouped, mut writer, info)
+    let result = reader.scan(
+        o,
+        re,
+        mut ws,
+        fd,
+        name,
+        path == "-",
+        mut state.grouped,
+        mut writer,
+        info,
+    )
     if fd != 0 { fs_close(fd) else |_| {} }
     if result.matched { state.matched = true }
     if result.error { state.error = true }
@@ -88,6 +105,7 @@ fn excluded(o: opts.Options, path: str, basename: str, root: bool, directory: bo
 fn visit(
     flags: opts.Options,
     re: matcher.Matcher,
+    mut ws: matcher.Workspace,
     path: str,
     basename: str,
     root: bool,
@@ -96,7 +114,7 @@ fn visit(
     mut writer: out.Output,
 ) {
     if flags.quiet && state.matched { return }
-    if path == "-" && root { scan(flags, re, path, mut state, mut writer); return }
+    if path == "-" && root { scan(flags, re, mut ws, path, mut state, mut writer); return }
     let link = fs.lstat(path) else |_| {
         if excluded(flags, path, basename, root, false) { return }
         if !flags.silent {
@@ -156,7 +174,7 @@ fn visit(
                         continue
                     }
                     let child = if flags.implicit_tree && root then name else fs.join(path, name)
-                    visit(o, re, child, name, false, stack, mut state, mut writer)
+                    visit(o, re, mut ws, child, name, false, stack, mut state, mut writer)
                 }
                 if flags.quiet && state.matched || writer.failed { return }
             }
@@ -166,7 +184,7 @@ fn visit(
         (flags.devices == 1 || flags.devices < 0 && !root && !flags.dereference) {
         return
     }
-    scan(flags, re, path, mut state, mut writer)
+    scan(flags, re, mut ws, path, mut state, mut writer)
 }
 
 /// Stream depth-first over raw directory entries, retaining ancestor
@@ -180,10 +198,12 @@ pub fn run(o: opts.Options, re: matcher.Matcher) -> int {
     // a terminal or --line-buffered sends every line at once.
     var writer = out.create()
     writer.lines = o.line_buffered || (os_isatty(1) else false)
+    // One matcher workspace too: the automaton learns a pattern once, not once per read.
+    var ws = matcher.workspace_new(re)
     for path in o.files {
         region operand {
             let basename = fs.file_name(path) else path
-            visit(o, re, path, basename, true, ancestors, mut state, mut writer)
+            visit(o, re, mut ws, path, basename, true, ancestors, mut state, mut writer)
         }
         // A failed write of output ends the run. A -q match succeeds at once,
         // even after an error, and has written nothing to flush.

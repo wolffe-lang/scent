@@ -88,12 +88,18 @@ pub fn compile(
     }
 }
 
-/// Allocate both execution workspaces once per chunk.
+/// Allocate both execution workspaces once per run.
 pub fn workspace_new(compiled: Matcher) -> Workspace {
     Workspace {
         literal: fixed.workspace_new(compiled.literal),
         regular: re.workspace_new(compiled.regular),
     }
+}
+
+/// Call at the start of each read. Nothing found in an earlier read is kept
+/// but the automaton's states, which depend on the pattern alone.
+pub fn workspace_next_read(mut ws: Workspace) {
+    re.workspace_next_read(mut ws.regular)
 }
 
 /// The one byte literal every selected line must contain, when the compiled

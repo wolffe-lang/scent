@@ -148,6 +148,11 @@ pub fn workspace_new(re: Regex) -> Workspace {
     }
 }
 
+/// Start a new read with the same program: keep what the automaton has learnt.
+pub fn workspace_next_read(mut ws: Workspace) {
+    dfa_next_read(mut ws)
+}
+
 fn ascii_fold(c: int) -> int {
     if c >= 65 && c <= 90 then c + 32 else c
 }

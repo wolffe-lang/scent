@@ -27,6 +27,8 @@ struct Dfa {
     entries: int,
     limit: int,
     enabled: bool,
+    full: bool,
+    carried: bool,
     words: bool,
 }
 
@@ -50,8 +52,41 @@ fn dfa_new(re: Regex) -> Dfa {
         // Word context splits a set in two at most.
         limit: if words then 2 * limit else limit,
         enabled: enabled,
+        full: false,
+        carried: false,
         words: words,
     }
+}
+
+// Forget every state but the start and idle rows, in the storage already held,
+// and put the automaton back to work. Only for one that has run.
+fn dfa_clear(mut ws: Workspace) {
+    (mut ws.dfa.table).clear()
+    var i = 0
+    while i < 2 * DFA_ROW { (mut ws.dfa.table).push(DFA_UNKNOWN); i += 1 }
+    (mut ws.dfa.members).clear()
+    (mut ws.dfa.first).clear()
+    (mut ws.dfa.size).clear()
+    (mut ws.dfa.left).clear()
+    i = 0
+    while i < 2 {
+        (mut ws.dfa.first).push(0)
+        (mut ws.dfa.size).push(0)
+        (mut ws.dfa.left).push(false)
+        i += 1
+    }
+    (mut ws.dfa.edges).clear()
+    ws.dfa.entries = 0
+    ws.dfa.enabled = true
+    ws.dfa.full = false
+    ws.dfa.carried = false
+}
+
+// A new read: states learnt so far stay. One that filled the cache on its own
+// kept only itself off the automaton, so the next one starts empty.
+fn dfa_next_read(mut ws: Workspace) {
+    if ws.dfa.full { dfa_clear(mut ws) }
+    ws.dfa.carried = ws.dfa.entries > 0
 }
 
 // The row of the set in next_origins, added when it is new. The start row is
@@ -69,6 +104,7 @@ fn dfa_intern(mut ws: Workspace, count: int, left: bool) -> int ! {fallback} {
     }
     if state > ws.dfa.limit || ws.dfa.members.len + count > 65536 {
         ws.dfa.enabled = false
+        ws.dfa.full = true
         return fallback
     }
     (mut ws.dfa.first).push(ws.dfa.members.len)
@@ -94,7 +130,11 @@ fn dfa_step(
     cp: int,
     width: int,
 ) -> int ! {fallback} {
-    if ws.dfa.entries >= 4096 { ws.dfa.enabled = false; return fallback }
+    if ws.dfa.entries >= 4096 {
+        ws.dfa.enabled = false
+        ws.dfa.full = true
+        return fallback
+    }
     ws.dfa.entries += 1
     let left = ws.dfa.left[state]
     let right = ws.dfa.words && word_at(re, bytes, pos, hi)
@@ -135,10 +175,22 @@ fn dfa_step(
     dfa_intern(mut ws, count, ws.dfa.words && word_before(re, bytes, lo, pos + width))?
 }
 
+/// Boolean selection of one window, or fallback once this read alone has filled
+/// the cache. Earlier reads' states make room first: the limits stay per read.
 fn dfa_matches(re: Regex, mut ws: Workspace, bytes: List[byte], lo: int, hi: int) -> bool ! {
     fallback,
 } {
     if !ws.dfa.enabled { return fallback }
+    dfa_walk(re, mut ws, bytes, lo, hi) else |_| {
+        if !ws.dfa.carried { return fallback }
+        dfa_clear(mut ws)
+        return dfa_walk(re, mut ws, bytes, lo, hi)?
+    }
+}
+
+fn dfa_walk(re: Regex, mut ws: Workspace, bytes: List[byte], lo: int, hi: int) -> bool ! {
+    fallback,
+} {
     let utf8 = re.options.utf8
     var row = 0
     var pos = lo

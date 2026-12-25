@@ -310,6 +310,7 @@ const LITERAL_SHARE: int = 7
 pub fn scan(
     flags: opts.Options,
     re: matcher.Matcher,
+    mut ws: matcher.Workspace,
     fd: int,
     name: str,
     stdin: bool,
@@ -394,10 +395,10 @@ pub fn scan(
                         List[byte]()
                     },
                 }
-                // EOF without a carried record needs neither matcher nor output
-                // storage. Preserve partial final records and errors below.
+                // EOF without a carried record has nothing left to match. Preserve
+                // partial final records and errors below.
                 if buf.len == 0 && used == 0 { break }
-                var ws = matcher.workspace_new(re)
+                matcher.workspace_next_read(mut ws)
                 writer.any_group = grouped
                 if !flags.zero && flags.binary != 1 {
                     if bytefind.find(buf, 0, 0 as byte) < buf.len { current.binary = true }
