@@ -156,6 +156,7 @@ for name, args, data in [
  ('separator-extra-after', ['-noA2', '-f', 'patterns'], b'\xff needle\nq\nneedle\n'),
  ('separator-missing', ['-noA1', '-f', 'patterns'], b'q\nneedle \xff\nneedle \xff\n'),
  ('separator-missing-unterminated', ['-nvB2', 'needle'], b'q \xff\nq'),
+ ('line-number', ['-noB1', '-f', 'patterns'], b'needle \xff\nneedle \xff'),
 ]:
  files={'data':b(data)}
  if 'patterns' in args:files['patterns']=b(b'\xff\nneedle\n')
