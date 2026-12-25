@@ -91,6 +91,7 @@ pub fn window(mut o: Output, b: List[byte], lo: int, hi: int) {
     }
     while at < hi && !o.failed {
         // The block is never full here: it is written as soon as it fills.
+        if o.used > 0 && hi - at > BLOCK - o.used { flush(mut o) }
         let used = o.used
         let run = if hi - at < BLOCK - used then hi - at else BLOCK - used
         var i = 0
