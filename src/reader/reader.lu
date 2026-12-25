@@ -192,7 +192,7 @@ fn emit(
                 }
                 at += 1
             }
-            if withhold(flags, buf, lo, hi, mut st) { return }
+            if withhold(flags, buf, lo, hi, mut st) { st.last = st.number; return }
             out.line(mut writer, flags, re, mut ws, name, buf, lo, hi, st.number, off, true, width)
         } else if flags.invert {
             var at: int = 0
