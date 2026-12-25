@@ -54,7 +54,7 @@ additional fixed-string cases cover multilingual prefixes, folds that change
 width, sparse and dense input, split records and binary suppression.
 Sixty-four UTF-8 cases put a line or span that is not valid UTF-8 among valid matches,
 under line numbers, context, `-o`, `-v`, `-m`, `-I` and several files. Eleven more cover
-what stands beside one, five of them reviewed differences ([beside such a line](#beside-a-line-that-is-not-valid-utf-8).)
+what stands beside one; five of them are [reviewed differences](#beside-a-line-that-is-not-valid-utf-8).
 The reviewed cases are not counted as agreement. Input and pattern-file
 bytes remain arbitrary bytes; non-UTF-8 filesystem names have the exact
 upstream-blocked witness below, not a locale exception.
@@ -331,26 +331,32 @@ sent; both are kept in the history at commit 277c212.
 
 In a UTF-8 locale both programs leave out a line or `-o` span that is not valid
 UTF-8, print one message for the file and go on. scent prints every selected
-line GNU prints, with the same message and status, but some context lines,
-`--` separators and, in one case, a line number differ beside the withheld line. In the commands, `patterns` is
-made by `printf '\377\nneedle\n' > patterns`.
+line GNU prints, with the same message and status. Some context lines beside the
+withheld line differ, and in a file with no final newline so can a separator or a
+line number. In the commands, `patterns` is made by
+`printf '\377\nneedle\n' > patterns`.
 
 | Input, for `printf` | `LC_ALL=C.UTF-8 grep` with | GNU 3.12 | scent |
 | --- | --- | --- | --- |
 | `q\nneedle \377\n` | `-nA1 needle` | `1-q\n` | Nothing |
 | `needle a\nq\nq\nneedle \377\n` | `-nA1 needle` | `1:needle a\n2-q\n--\n3-q\n` | `1:needle a\n2-q\n--\n` |
 | `q\nneedle \377 needle\n` | `-nvoA2 -f patterns` | `2-needle\n2-needle\n` | `2-needle\n` |
-| `q\n\377 needle\nneedle\n` | `-noB1 -f patterns` | `3:needle\n` | `--\n3:needle\n` |
-| `\377 needle\nq\nneedle\n` | `-noA2 -f patterns` | `3:needle\n` | `--\n3:needle\n` |
-| `q\nneedle \377\nneedle \377\n` | `-noA1 -f patterns` | `2:needle\n--\n3:needle\n` | `2:needle\n3:needle\n` |
 | `q \377\nq`, no final newline | `-nvB2 needle` | `--\n2:q\n` | `2:q\n` |
 | `needle \377\nneedle \377`, no final newline | `-noB1 -f patterns` | `1:needle\n--\n3:needle\n` | `1:needle\n--\n2:needle\n` |
 
-In the first two, GNU prints lines that come before a withheld match although
-only lines after a match were asked for; in the third it repeats part of a
-context line. In the last, GNU gives the second of two lines the number 3. The rest
-are the place of `--`. The cases are `m3-withheld-*`; if
-either program's answer changes, the gate fails.
+1. When a match is withheld, GNU's `-A` prints lines from before it: they start
+   after the last line it printed, or at the first line of a small file, and
+   often end just before the match. scent prints only lines after a match.
+2. The same happens after an earlier printed line.
+3. GNU repeats part of a context line whose later span is withheld.
+4. An unterminated last line gets a separator of its own from GNU with `-v`.
+5. GNU gives the second of two lines the number 3 when it is unterminated and a
+   span before it was withheld.
+
+The cases are the reviewed ones among `m3-withheld-*`; if either program's answer
+changes, the gate fails. In larger input, from about 11 KB, the lines of the
+first kind no longer start at the first line, and from a pipe GNU's own answer
+can change between two runs of one command. No case can hold that.
 
 ### Blocked upstream: invocation names, byte argv and byte paths
 
