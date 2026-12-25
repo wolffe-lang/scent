@@ -27,10 +27,8 @@ struct State {
     matches: int,
     trailing: int,
     last: int,
-    chosen: int,
     resume: int,
     binary: bool,
-    withheld: bool,
     stop: bool,
 }
 
@@ -79,16 +77,14 @@ fn spans(
     off: int,
     selected: bool,
     width: int,
-    mut st: State,
     mut writer: out.Output,
-) -> bool {
+) {
     // Context history is a different window: establish the regex cache here.
-    if !matcher.line_matches(re, mut ws, buf, lo, hi) { return true }
+    if !matcher.line_matches(re, mut ws, buf, lo, hi) { return }
     var from = lo
     while from <= hi {
         let span = matcher.next_span(re, mut ws, buf, lo, hi, from) else |_| { break }
         if span.hi > span.lo {
-            if withhold(flags, buf, span.lo, span.hi, mut st) { return false }
             out.line(
                 mut writer,
                 flags,
@@ -108,17 +104,19 @@ fn spans(
             from = span.lo + 1
         }
     }
-    true
 }
 
-/// Whether a line or span may not be printed because it is not valid in the
-/// locale. Only it is left out: it ends the trailing context still owed and does
-/// not join the lines around it into one group, but the file goes on. One
-/// message follows the file's lines.
-fn withhold(flags: opts.Options, buf: List[byte], lo: int, hi: int, mut st: State) -> bool {
+fn invalid_output(
+    flags: opts.Options,
+    buf: List[byte],
+    lo: int,
+    hi: int,
+    name: str,
+    mut writer: out.Output,
+) -> bool {
     if !flags.utf8 || flags.binary == 1 || !utf8.locale_invalid(buf, lo, hi) { return false }
-    st.withheld = true
-    st.trailing = 0
+    out.flush(mut writer)
+    if flags.binary == 0 { eprint("{opts.program()}: {name}: binary file matches") }
     true
 }
 
@@ -153,53 +151,60 @@ fn emit(
             // A suppressed binary match is still an earlier output group.
             // Do not emit here; separate the next text group, even in a new file.
             writer.any_group = true
-            st.withheld = true
+            out.flush(mut writer)
+            eprint("{opts.program()}: {name}: binary file matches")
             st.stop = true
         }
         return
     }
     if selected {
+        if !flags.only && invalid_output(flags, buf, lo, hi, name, mut writer) {
+            st.stop = true
+            return
+        }
         let first = if st.number > flags.before then st.number - flags.before else 1
-        // Beside withheld lines two groups are one, as measured against GNU 3.12: a
-        // run of lines -v selects, and with trailing context, one that reaches the
-        // first line before anything was printed.
-        let run = flags.invert && st.chosen > 0 && st.chosen == st.number - 1
-        let head = st.last == 0 && st.withheld && flags.after > 0 && first == 1
-        st.chosen = st.number
-        if !run && !head && (st.last == 0 || first > st.last + 1) { out.group(mut writer, flags) }
+        if st.last == 0 || first > st.last + 1 { out.group(mut writer, flags) }
         if !flags.only {
             var at: int = 0
             while at < h.rows.len {
                 let idx = if h.rows.len == flags.before then (h.next + at) % h.rows.len else at
                 if h.rows[idx].number > st.last {
-                    if !withhold(flags, h.rows[idx].bytes, 0, h.rows[idx].used, mut st) {
-                        out.line(
-                            mut writer,
-                            flags,
-                            re,
-                            mut ws,
-                            name,
-                            h.rows[idx].bytes,
-                            0,
-                            h.rows[idx].used,
-                            h.rows[idx].number,
-                            h.rows[idx].offset,
-                            false,
-                            width,
-                        )
-                        st.last = h.rows[idx].number
+                    if invalid_output(
+                        flags,
+                        h.rows[idx].bytes,
+                        0,
+                        h.rows[idx].used,
+                        name,
+                        mut writer,
+                    ) {
+                        st.stop = true
+                        return
                     }
+                    out.line(
+                        mut writer,
+                        flags,
+                        re,
+                        mut ws,
+                        name,
+                        h.rows[idx].bytes,
+                        0,
+                        h.rows[idx].used,
+                        h.rows[idx].number,
+                        h.rows[idx].offset,
+                        false,
+                        width,
+                    )
+                    st.last = h.rows[idx].number
                 }
                 at += 1
             }
-            if withhold(flags, buf, lo, hi, mut st) { return }
             out.line(mut writer, flags, re, mut ws, name, buf, lo, hi, st.number, off, true, width)
         } else if flags.invert {
             var at: int = 0
             while at < h.rows.len {
                 let idx = if h.rows.len == flags.before then (h.next + at) % h.rows.len else at
                 if h.rows[idx].number > st.last {
-                    let ignored = spans(
+                    spans(
                         flags,
                         re,
                         mut ws,
@@ -211,7 +216,6 @@ fn emit(
                         h.rows[idx].offset,
                         false,
                         width,
-                        mut st,
                         mut writer,
                     )
                     st.last = h.rows[idx].number
@@ -223,16 +227,8 @@ fn emit(
             while from <= hi {
                 let span = matcher.next_span(re, mut ws, buf, lo, hi, from) else |_| { break }
                 if span.hi > span.lo {
-                    if withhold(flags, buf, span.lo, span.hi, mut st) {
-                        // -o prints no context, but which lines count as passed still
-                        // decides the next separator. As recorded from GNU 3.12: with
-                        // leading context, every line before this one; then the trailing
-                        // context, counted from the last line passed, not from this one.
-                        if flags.before > 0 { st.last = st.number - 1 }
-                        let gap = st.number - st.last
-                        let moved = if gap < flags.after then gap else flags.after
-                        st.last += moved
-                        st.trailing = flags.after - moved
+                    if invalid_output(flags, buf, span.lo, span.hi, name, mut writer) {
+                        st.stop = true
                         return
                     }
                     out.line(
@@ -258,31 +254,14 @@ fn emit(
         st.last = st.number
         st.trailing = flags.after
     } else if st.trailing > 0 {
-        st.trailing -= 1
         if !flags.only {
-            if withhold(flags, buf, lo, hi, mut st) { return }
+            if invalid_output(flags, buf, lo, hi, name, mut writer) { st.stop = true; return }
             out.line(mut writer, flags, re, mut ws, name, buf, lo, hi, st.number, off, false, width)
         } else if flags.invert {
-            let n = st.number
-            if !spans(
-                flags,
-                re,
-                mut ws,
-                buf,
-                lo,
-                hi,
-                name,
-                n,
-                off,
-                false,
-                width,
-                mut st,
-                mut writer,
-            ) {
-                return
-            }
+            spans(flags, re, mut ws, buf, lo, hi, name, st.number, off, false, width, mut writer)
         }
         st.last = st.number
+        st.trailing -= 1
     }
 }
 
@@ -324,10 +303,8 @@ pub fn scan(
         matches: 0,
         trailing: 0,
         last: 0,
-        chosen: 0,
         resume: 0,
         binary: false,
-        withheld: false,
         stop: false,
     }
     var error = false
@@ -449,23 +426,32 @@ pub fn scan(
                                         if flags.quiet || flags.listing != 0 {
                                             current.stop = true
                                         } else if !flags.count {
-                                            out.group(mut writer, flags)
-                                            if !withhold(flags, buf, start, end, mut current) {
-                                                out.line(
-                                                    mut writer,
-                                                    flags,
-                                                    re,
-                                                    mut ws,
-                                                    name,
-                                                    buf,
-                                                    start,
-                                                    end,
-                                                    0,
-                                                    off,
-                                                    true,
-                                                    width,
-                                                )
+                                            if invalid_output(
+                                                flags,
+                                                buf,
+                                                start,
+                                                end,
+                                                name,
+                                                mut writer,
+                                            ) {
+                                                current.stop = true
+                                                break
                                             }
+                                            out.group(mut writer, flags)
+                                            out.line(
+                                                mut writer,
+                                                flags,
+                                                re,
+                                                mut ws,
+                                                name,
+                                                buf,
+                                                start,
+                                                end,
+                                                0,
+                                                off,
+                                                true,
+                                                width,
+                                            )
                                         }
                                         if current.matches >= flags.limit { current.stop = true }
                                         if writer.failed { error = true; current.stop = true }
@@ -612,10 +598,6 @@ pub fn scan(
                 current
             }
         }
-    }
-    // After everything the file printed, once, whatever was withheld from it.
-    if st.withheld && flags.binary == 0 {
-        eprint("{opts.program()}: {name}: binary file matches")
     }
     if stdin && st.matches >= flags.limit && flags.limit > 0 {
         let ignored = fs_seek(fd, base + st.resume, 0) else 0
