@@ -26,8 +26,8 @@ feeds each operand through `reader.scan` to the byte writer in `out`.
   cursors, so a missing alternative is not rescanned for every -o span.
   Begin each span sequence at from == lo, or call line_matches first.
 - `src/matcher/`: joined F/G/E dispatch. `Matcher` is immutable;
-  `Workspace` owns scratch allocated by `workspace_new` once per read chunk,
-  never per line. Both entry
+  `Workspace` owns scratch allocated by `workspace_new` once per run; each read
+  begins with `workspace_next_read`, which keeps only the automaton's states. Both entry
   points accept a half-open `(buf: List[byte], lo, hi)` line window:
   `line_matches(re, mut ws, buf, lo, hi) -> bool` and
   `next_span(re, mut ws, buf, lo, hi, from) -> Span ! {none}`. Spans
@@ -48,8 +48,10 @@ feeds each operand through `reader.scan` to the byte writer in `out`.
   LF, or NUL under `-z`; default binary mode also treats observed NULs
   as delimiters. CR bytes are preserved on POSIX, including with `-U`.
   Each read/format/output turn has a temporary region. Carried bytes,
-  context buffers live in a separate explicit region. Matcher workspace is
-  chunk-local; the stdout buffer is made once per run and passed down. Only scalar
+  context buffers live in a separate explicit region. The matcher
+  workspace and the stdout buffer live outside it, for the whole run: every write
+  to them from inside a read is a scalar store or push, which the region rules
+  allow. Only scalar
   reader state is copied out of the temporary region.
 - `src/out/`: one 4,096-byte stdout staging buffer per run, written in
   blocks across files, before each message and at the end (a terminal or

@@ -192,7 +192,9 @@ identity fixes class predicates, locale and fold closure. A full cache reruns
 the unchanged record through the original VM, never answers "no match".
 There are at most 128 states (twice that with word context), 4,096 edges and 65,536 stored counters. Programs
 above 2,048 instructions and any list containing a backreference stay on the
-original VM. All caches die with their chunk.
+original VM. The cache lives for the whole run and its limits hold for one
+read: states left by earlier reads are dropped when a read needs the room, and a
+read that fills the cache alone finishes on the VM; the next one starts empty.
 
 Literal analysis follows AST dependencies explicitly (parser nodes can have
 forward children), preserving separate selection/span roots. Concatenation
