@@ -80,10 +80,28 @@ pub fn text(mut o: Output, s: str) {
     for b in s.bytes() { byte_put(mut o, b) }
 }
 
-/// Append an arbitrary byte window without decoding.
+/// Append an arbitrary byte window without decoding: a run at a time, each up to
+/// the window's end or the block's. In line mode any byte may be a line end that
+/// leaves at once, so there they still go one by one.
 pub fn window(mut o: Output, b: List[byte], lo: int, hi: int) {
     var at = lo
-    while at < hi { byte_put(mut o, b[at]); at += 1 }
+    if o.lines {
+        while at < hi { byte_put(mut o, b[at]); at += 1 }
+        return
+    }
+    while at < hi && !o.failed {
+        // The block is never full here: it is written as soon as it fills.
+        let used = o.used
+        let run = if hi - at < BLOCK - used then hi - at else BLOCK - used
+        var i = 0
+        while i < run {
+            o.buf[used + i] = b[at + i]
+            i += 1
+        }
+        o.used = used + run
+        at += run
+        if o.used == BLOCK { flush(mut o) }
+    }
 }
 
 fn decimal(mut o: Output, n: int, width: int) {
