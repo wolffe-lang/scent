@@ -12614,60 +12614,6 @@
       ""
     ]
   },
-  "m3-withheld-separator-extra": {
-    "rule": "withheld-line-neighbours",
-    "class": "withheld-line",
-    "reason": "scent separates spans GNU joins",
-    "case_sha256": "9c04a625380ba7e5ce75f4757843cee6b9598cd16ba8d91a55fbc859a6096514",
-    "gnu": [
-      "333a6e6565646c650a",
-      "677265703a20646174613a2062696e6172792066696c65206d6174636865730a",
-      0,
-      ""
-    ],
-    "scent": [
-      "2d2d0a333a6e6565646c650a",
-      "677265703a20646174613a2062696e6172792066696c65206d6174636865730a",
-      0,
-      ""
-    ]
-  },
-  "m3-withheld-separator-extra-after": {
-    "rule": "withheld-line-neighbours",
-    "class": "withheld-line",
-    "reason": "scent separates spans GNU joins",
-    "case_sha256": "80d0999241e93ca6b51d392f55b111a27c9c555da7f025d41b711fbf2d3a3868",
-    "gnu": [
-      "333a6e6565646c650a",
-      "677265703a20646174613a2062696e6172792066696c65206d6174636865730a",
-      0,
-      ""
-    ],
-    "scent": [
-      "2d2d0a333a6e6565646c650a",
-      "677265703a20646174613a2062696e6172792066696c65206d6174636865730a",
-      0,
-      ""
-    ]
-  },
-  "m3-withheld-separator-missing": {
-    "rule": "withheld-line-neighbours",
-    "class": "withheld-line",
-    "reason": "GNU separates adjacent lines after a withheld span",
-    "case_sha256": "93694794393d409532f38faf3aa2c83ff17d7b5c11070219214e50393fc0f1e9",
-    "gnu": [
-      "323a6e6565646c650a2d2d0a333a6e6565646c650a",
-      "677265703a20646174613a2062696e6172792066696c65206d6174636865730a",
-      0,
-      ""
-    ],
-    "scent": [
-      "323a6e6565646c650a333a6e6565646c650a",
-      "677265703a20646174613a2062696e6172792066696c65206d6174636865730a",
-      0,
-      ""
-    ]
-  },
   "m3-withheld-separator-missing-unterminated": {
     "rule": "withheld-line-neighbours",
     "class": "withheld-line",

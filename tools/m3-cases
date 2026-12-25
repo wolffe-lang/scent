@@ -146,8 +146,8 @@ for name, args, data in [
  row={'name':'m3-bad-line-'+name, 'argv':args if 'data' in args else args+['data'], 'files':files, 'env':{'LC_ALL':'C.UTF-8'}}
  if name=='stdin-rest':row.update(argv=args,files={},stdin=b(data))
  rows.append(row)
-# Beside a withheld line GNU and scent still place some context lines and separators differently. Every
-# selected line is printed by both; each kind is held here to both exact answers, as a reviewed difference.
+# What stands beside a withheld line. Every selected line is printed by both programs. The context, line-number
+# and unterminated rows are held to both exact answers as reviewed differences; the rest must agree.
 for name, args, data in [
  ('context-before', ['-nA1', 'needle'], b'q\nneedle \xff\n'),
  ('context-between', ['-nA1', 'needle'], b'needle a\nq\nq\nneedle \xff\n'),
@@ -156,6 +156,9 @@ for name, args, data in [
  ('separator-extra-after', ['-noA2', '-f', 'patterns'], b'\xff needle\nq\nneedle\n'),
  ('separator-missing', ['-noA1', '-f', 'patterns'], b'q\nneedle \xff\nneedle \xff\n'),
  ('separator-missing-unterminated', ['-nvB2', 'needle'], b'q \xff\nq'),
+ ('only-before-each', ['-noB1', '-f', 'patterns'], b'needle \xff\nneedle \xff needle\nneedle \xff\n'),
+ ('only-after-far', ['-noA3', '-f', 'patterns'], b'needle \xff\nq\nq \xff\n'),
+ ('only-both', ['-noC1', '-f', 'patterns'], b'q\nneedle \xff\nq\nq\nneedle \xff\nneedle\n'),
  ('line-number', ['-noB1', '-f', 'patterns'], b'needle \xff\nneedle \xff'),
 ]:
  files={'data':b(data)}
