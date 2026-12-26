@@ -295,6 +295,60 @@ fn append(mut target: List[byte], used: int, buf: List[byte], lo: int, hi: int) 
     }
 }
 
+/// Print the trailing context among the lines from `from` to `to`, none of which is
+/// selected. Return the start of the first line that is not part of it.
+fn trail(
+    flags: opts.Options,
+    re: matcher.Matcher,
+    mut ws: matcher.Workspace,
+    buf: List[byte],
+    from: int,
+    to: int,
+    term: byte,
+    name: str,
+    width: int,
+    h: History,
+    mut st: State,
+    mut writer: out.Output,
+) -> int {
+    var at = from
+    while at < to && st.trailing > 0 && !st.stop {
+        let end = bytefind.find(buf, at, term)
+        emit(flags, re, mut ws, buf, at, end, false, name, width, h, mut st, mut writer)
+        st.offset += end - at + 1
+        at = end + 1
+        if st.matches >= flags.limit && st.trailing == 0 || writer.failed { st.stop = true }
+    }
+    at
+}
+
+/// Save the last lines before `to`, as many as leading context asks for but none
+/// from before `from`. `number` and `offset` are those of the line at `to`.
+fn keep(
+    mut h: History,
+    flags: opts.Options,
+    buf: List[byte],
+    from: int,
+    to: int,
+    term: byte,
+    number: int,
+    offset: int,
+) {
+    var lo = to
+    var n = number
+    while lo > from && number - n < flags.before {
+        lo -= 1
+        while lo > from && buf[lo - 1] != term { lo -= 1 }
+        n -= 1
+    }
+    while lo < to {
+        let end = bytefind.find(buf, lo, term)
+        save(mut h, flags, buf, lo, end, n, offset - (to - lo))
+        lo = end + 1
+        n += 1
+    }
+}
+
 // Once a read has LITERAL_HITS lines holding the literal and they make up LITERAL_SHARE sixteenths
 // of the bytes covered since the read's start, the rest of the read takes the ordinary path: there,
 // searching first costs more than visiting every line. Both were chosen by measured sweeps.
@@ -346,25 +400,20 @@ pub fn scan(
         flags.listing == 0 &&
         !flags.quiet &&
         (!flags.only || flags.invert)
-    // Search whole chunks for a required C literal or a UTF-8 fixed prefix
-    // where nothing but the selected lines is ever printed or counted:
-    // no inversion, context (even zero lines of it: its separators need line
-    // numbers), line or byte numbers, spans, colour or line
-    // buffering, and the accelerated engine. Every other line is
-    // passed over unread; each candidate still goes through line_matches.
+    // Search whole chunks for a required C literal or a UTF-8 fixed prefix, unless
+    // lines without it are selected or the accelerated engine is off. Every other
+    // line is passed over unread; each candidate still goes through line_matches.
+    // Where the output depends on line numbers, or on the lines around a match, the
+    // lines passed over are counted, printed as trailing context or kept as leading.
+    let tracked = !flags.count &&
+        flags.listing == 0 &&
+        !flags.quiet &&
+        (flags.number || flags.only || flags.context || flags.before > 0 || flags.after > 0)
     let term = if flags.zero then 0 as byte else 10 as byte
     let needle = matcher.required_literal(re)
     let utf8_lines = re.utf8_prefix.len > 0
     var literal_lines = (needle.len > 0 || utf8_lines) &&
         !flags.invert &&
-        !flags.context &&
-        flags.before == 0 &&
-        flags.after == 0 &&
-        !flags.only &&
-        !flags.number &&
-        !flags.offset &&
-        !flags.colors.enabled &&
-        !flags.line_buffered &&
         (env_get("SCENT_MATCH_ENGINE") else "") != "vm"
     for b in needle { if b == term { literal_lines = false } }
     let shifts = if !literal_lines || utf8_lines {
@@ -421,6 +470,8 @@ pub fn scan(
                                 var hits = 0
                                 var hit_bytes = 0
                                 var fallback = false
+                                // The number of the last line before this read.
+                                let first = current.number - lines_before
                                 while pos <= last && !current.stop {
                                     let hit = if utf8_lines {
                                         utf8.find_folded_prefix(buf, pos, last, re.utf8_prefix)
@@ -442,7 +493,83 @@ pub fn scan(
                                     }
                                     hits += 1
                                     hit_bytes += end + 1 - start
-                                    if current.matches < flags.limit &&
+                                    if tracked {
+                                        let from = trail(
+                                            flags,
+                                            re,
+                                            mut ws,
+                                            buf,
+                                            pos,
+                                            start,
+                                            term,
+                                            name,
+                                            width,
+                                            history,
+                                            mut current,
+                                            mut writer,
+                                        )
+                                        if current.stop { break }
+                                        var q = from
+                                        while q < start {
+                                            q = bytefind.find(buf, q, term) + 1
+                                            current.number += 1
+                                        }
+                                        current.offset += start - from
+                                        if keep_history {
+                                            in storage {
+                                                keep(
+                                                    mut history,
+                                                    flags,
+                                                    buf,
+                                                    pos,
+                                                    start,
+                                                    term,
+                                                    current.number + 1,
+                                                    current.offset,
+                                                )
+                                            }
+                                        }
+                                        let found = matcher.line_matches(
+                                            re,
+                                            mut ws,
+                                            buf,
+                                            start,
+                                            end,
+                                        )
+                                        emit(
+                                            flags,
+                                            re,
+                                            mut ws,
+                                            buf,
+                                            start,
+                                            end,
+                                            found,
+                                            name,
+                                            width,
+                                            history,
+                                            mut current,
+                                            mut writer,
+                                        )
+                                        if keep_history {
+                                            in storage {
+                                                save(
+                                                    mut history,
+                                                    flags,
+                                                    buf,
+                                                    start,
+                                                    end,
+                                                    current.number,
+                                                    current.offset,
+                                                )
+                                            }
+                                        }
+                                        current.offset += end - start + 1
+                                        if current.matches >= flags.limit &&
+                                            current.trailing == 0 ||
+                                            writer.failed {
+                                            current.stop = true
+                                        }
+                                    } else if current.matches < flags.limit &&
                                         matcher.line_matches(re, mut ws, buf, start, end) {
                                         let off = current.offset + start - lo
                                         current.matches += 1
@@ -478,12 +605,14 @@ pub fn scan(
                                         pos <= last {
                                         // The lines from lo to pos are behind us: count them,
                                         // then the ordinary path goes on from pos.
-                                        var q = bytefind.find(buf, lo, term)
-                                        while q < pos {
-                                            current.number += 1
-                                            q = bytefind.find(buf, q + 1, term)
+                                        if !tracked {
+                                            var q = bytefind.find(buf, lo, term)
+                                            while q < pos {
+                                                current.number += 1
+                                                q = bytefind.find(buf, q + 1, term)
+                                            }
+                                            current.offset += pos - lo
                                         }
-                                        current.offset += pos - lo
                                         lo = pos
                                         at = pos
                                         fallback = true
@@ -491,9 +620,40 @@ pub fn scan(
                                     }
                                 }
                                 if fallback { continue }
+                                var from = lo
+                                if tracked && !current.stop {
+                                    from = trail(
+                                        flags,
+                                        re,
+                                        mut ws,
+                                        buf,
+                                        pos,
+                                        last + 1,
+                                        term,
+                                        name,
+                                        width,
+                                        history,
+                                        mut current,
+                                        mut writer,
+                                    )
+                                }
                                 if !current.stop {
-                                    current.number += bytes_count(buf, term) - lines_before
-                                    current.offset += last + 1 - lo
+                                    current.number = first + bytes_count(buf, term)
+                                    current.offset += last + 1 - from
+                                    if keep_history {
+                                        in storage {
+                                            keep(
+                                                mut history,
+                                                flags,
+                                                buf,
+                                                pos,
+                                                last + 1,
+                                                term,
+                                                current.number + 1,
+                                                current.offset,
+                                            )
+                                        }
+                                    }
                                     lo = last + 1
                                     at = last + 1
                                     continue
