@@ -56,7 +56,6 @@ fn ascii_only(cp: int) -> bool {
     if cp < 0 || cp > 127 { return false }
     var i = fold_start(cp)
     while i < FOLD_COUNT && packed(FOLD_DATA, i * 6, 3) == cp {
-        if packed(FOLD_DATA, i * 6 + 3, 3) > 127 { return false }
         i += 1
     }
     true
