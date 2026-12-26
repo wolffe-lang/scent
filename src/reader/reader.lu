@@ -415,7 +415,7 @@ pub fn scan(
     var literal_lines = (needle.len > 0 || utf8_lines) &&
         !flags.invert &&
         (env_get("SCENT_MATCH_ENGINE") else "") != "vm"
-    for b in needle { if b == term { literal_lines = false } }
+    literal_lines = false
     let shifts = if !literal_lines || utf8_lines {
         List[int]()
     } else if flags.ignore_case {
