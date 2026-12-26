@@ -129,6 +129,16 @@ pub fn required_literal(compiled: Matcher) -> List[byte] {
     found
 }
 
+/// The one literal to look for across a whole read, as bytes; empty when there is
+/// none. A line missing it is never selected. In the C locale it is the required
+/// literal. In UTF-8 it is the encoding of the characters the pattern requires.
+pub fn search_literal(compiled: Matcher) -> List[byte] {
+    if !compiled.regular.options.utf8 { return required_literal(compiled) }
+    let r = compiled.regular
+    if r.filters.len != 1 || r.options.icase { return List[byte]() }
+    re.literal_bytes(r.filters[0].units)
+}
+
 /// Select a line, including empty matches, before requesting its spans.
 pub fn line_matches(
     compiled: Matcher,

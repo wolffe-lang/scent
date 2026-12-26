@@ -12,7 +12,30 @@ fn covers(pattern: str, text: str) {
     }
 }
 
+// A run of characters goes back to the bytes it was read from, whatever their width.
+fn encodes(text: str) {
+    let bytes = text.bytes()
+    var units = List[int]()
+    var at = 0
+    while at < bytes.len {
+        let (cp, width) = re.next(bytes, at, bytes.len)
+        (mut units).push(cp)
+        at += width
+    }
+    let back = re.literal_bytes(units)
+    assert(back.len == bytes.len, text)
+    for i in 0..bytes.len { assert(back[i] == bytes[i], text) }
+}
+
 fn main() {
+    encodes("needle")
+    encodes("été")
+    encodes("中a日")
+    encodes("a😀b")
+    // A rejected byte, a surrogate and a value past Unicode have no one spelling.
+    for bad in [2147483903, 55296, 1114112] {
+        assert(re.literal_bytes([110, bad]).len == 0, "a literal for {bad}")
+    }
     covers("ÉTÉ", "été")
     covers("ΔΊΚΗ", "δίκη")
     covers("ЁЖ", "ёж")

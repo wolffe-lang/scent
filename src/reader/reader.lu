@@ -400,7 +400,7 @@ pub fn scan(
         flags.listing == 0 &&
         !flags.quiet &&
         (!flags.only || flags.invert)
-    // Search whole chunks for a required C literal or a UTF-8 fixed prefix, unless
+    // Search whole chunks for a required literal or a folded UTF-8 prefix, unless
     // lines without it are selected or the accelerated engine is off. Every other
     // line is passed over unread; each candidate still goes through line_matches.
     // Where the output depends on line numbers, or on the lines around a match, the
@@ -410,8 +410,8 @@ pub fn scan(
         !flags.quiet &&
         (flags.number || flags.only || flags.context || flags.before > 0 || flags.after > 0)
     let term = if flags.zero then 0 as byte else 10 as byte
-    let needle = matcher.required_literal(re)
-    let utf8_lines = re.utf8_prefix.len > 0
+    let needle = matcher.search_literal(re)
+    let utf8_lines = needle.len == 0 && re.utf8_prefix.len > 0
     var literal_lines = (needle.len > 0 || utf8_lines) &&
         !flags.invert &&
         (env_get("SCENT_MATCH_ENGINE") else "") != "vm"

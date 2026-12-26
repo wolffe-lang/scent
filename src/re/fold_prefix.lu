@@ -27,6 +27,31 @@ fn mark_encoding(mut masks: List[int], cp: int, starts: int) -> int {
     starts << width & 15
 }
 
+/// The UTF-8 encoding of a run of characters, or nothing if one of them is a
+/// rejected byte or lies outside Unicode: those can be spelt in other ways.
+pub fn literal_bytes(units: List[int]) -> List[byte] {
+    var found = List[byte]()
+    for cp in units {
+        if cp < 0 || cp > 1114111 || cp >= 55296 && cp <= 57343 { return List[byte]() }
+        if cp < 128 {
+            (mut found).push(cp as byte)
+        } else {
+            if cp >= 65536 {
+                (mut found).push((240 + cp / 262144) as byte)
+                (mut found).push((128 + cp / 4096 % 64) as byte)
+                (mut found).push((128 + cp / 64 % 64) as byte)
+            } else if cp >= 2048 {
+                (mut found).push((224 + cp / 4096) as byte)
+                (mut found).push((128 + cp / 64 % 64) as byte)
+            } else {
+                (mut found).push((192 + cp / 64) as byte)
+            }
+            (mut found).push((128 + cp % 64) as byte)
+        }
+    }
+    found
+}
+
 /// Project each scalar and its whole measured case class onto byte
 /// positions. Union, never intersect, even for folds of different widths.
 /// Any spelling shorter than four bytes disables the filter for all patterns.
