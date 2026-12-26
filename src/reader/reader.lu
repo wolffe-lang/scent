@@ -312,7 +312,7 @@ fn trail(
     mut writer: out.Output,
 ) -> int {
     var at = from
-    while at < to && st.trailing > 0 && !st.stop {
+    while at < from && st.trailing > 0 && !st.stop {
         let end = bytefind.find(buf, at, term)
         emit(flags, re, mut ws, buf, at, end, false, name, width, h, mut st, mut writer)
         st.offset += end - at + 1
