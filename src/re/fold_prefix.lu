@@ -52,6 +52,35 @@ pub fn literal_bytes(units: List[int]) -> List[byte] {
     found
 }
 
+fn ascii_only(cp: int) -> bool {
+    if cp < 0 || cp > 127 { return false }
+    var i = fold_start(cp)
+    while i < FOLD_COUNT && packed(FOLD_DATA, i * 6, 3) == cp {
+        if packed(FOLD_DATA, i * 6 + 3, 3) > 127 { return false }
+        i += 1
+    }
+    true
+}
+
+/// The longest run of characters that no case spells outside ASCII, lowercase.
+/// `i` and `s` end a run: U+0131 and U+017F are spellings of them.
+pub fn ascii_run(units: List[int]) -> List[byte] {
+    var best = 0
+    var start = 0
+    var from = 0
+    for i in 0..units.len + 1 {
+        if i < units.len && ascii_only(units[i]) { continue }
+        if i - from > best { best = i - from; start = from }
+        from = i + 1
+    }
+    var found = List[byte]()
+    for i in start..start + best {
+        let cp = units[i]
+        (mut found).push((if cp >= 65 && cp <= 90 then cp + 32 else cp) as byte)
+    }
+    found
+}
+
 /// Project each scalar and its whole measured case class onto byte
 /// positions. Union, never intersect, even for folds of different widths.
 /// Any spelling shorter than four bytes disables the filter for all patterns.

@@ -32,6 +32,27 @@ fn main() {
     encodes("été")
     encodes("中a日")
     encodes("a😀b")
+    for (text, want) in [
+        ("needle", "needle"),
+        ("KELVIN", "kelv"),
+        ("INSIDE", "de"),
+        ("strasse", "tra"),
+        ("été", "t"),
+        ("a-Z 09", "a-z 09"),
+        ("ſı", ""),
+    ] {
+        var units = List[int]()
+        let bytes = text.bytes()
+        var at = 0
+        while at < bytes.len {
+            let (cp, width) = re.next(bytes, at, bytes.len)
+            (mut units).push(re.fold_key(cp))
+            at += width
+        }
+        let run = re.ascii_run(units)
+        assert(run.len == want.len, "run of {text}")
+        for i in 0..run.len { assert(run[i] == want.bytes()[i], "run of {text}") }
+    }
     // A rejected byte, a surrogate and a value past Unicode have no one spelling.
     for bad in [2147483903, 55296, 1114112] {
         assert(re.literal_bytes([110, bad]).len == 0, "a literal for {bad}")
