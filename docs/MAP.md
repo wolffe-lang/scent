@@ -47,6 +47,11 @@ feeds each operand through `reader.scan` to the byte writer in `out`.
   input string and no bound `.bytes()` call on input. The delimiter is
   LF, or NUL under `-z`; default binary mode also treats observed NULs
   as delimiters. CR bytes are preserved on POSIX, including with `-U`.
+  A literal every selected line must hold (`matcher.search_literal`) is looked for
+  across the whole read, and only the lines it lands in reach the matcher. The lines
+  passed over are counted, printed as trailing context (`trail`) or kept as leading
+  context (`keep`). `-v`, several literals and a read with a NUL go line by line, and
+  so does the rest of a read where the literal turns out to be common.
   Each read/format/output turn has a temporary region. Carried bytes,
   context buffers live in a separate explicit region. The matcher
   workspace and the stdout buffer live outside it, for the whole run: every write

@@ -8,6 +8,8 @@
 
 - Patterns that need the automaton, such as character classes, anchors and `-w`, step through one flat table, and what it has learnt is kept for the whole run instead of being rebuilt for every read and every file. Output is unchanged.
 
+- A search for a pattern that must hold one literal passes over the lines without it a whole read at a time with `-n`, `-b`, `-o`, context, colour and `--line-buffered` too, and in UTF-8 locales with and without `-i`. Before, it did so only in the C locale with none of those options, and with `-F -i` in UTF-8. Output is unchanged.
+
 - Lines are copied into the output block in runs instead of byte by byte. What is written, and when, is unchanged.
 
 ## 0.2.1 — 2026-12-15
