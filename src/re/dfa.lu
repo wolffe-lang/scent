@@ -30,6 +30,39 @@ struct Dfa {
     full: bool,
     carried: bool,
     words: bool,
+    anchored: bool,
+}
+
+// Whether every pattern start is blocked by BOL away from lo (or -x is set),
+// so reaching the empty state DFA_IDLE after any byte can never accept.
+fn dfa_anchored(re: Regex) -> bool {
+    if re.options.whole { return true }
+    var visited = zeros(re.prog.len)
+    var stack = List[int]()
+    var k = 0
+    while k < re.starts.len {
+        let start = program_start(re, k, false)
+        if visited[start] == 0 {
+            visited[start] = 1
+            (mut stack).push(start)
+        }
+        k += 1
+    }
+    while stack.len > 0 {
+        let at = (mut stack).pop() else 0
+        let inst = copy re.prog[at]
+        if inst.op == BOL {
+            continue
+        } else if inst.op == SPLIT {
+            if visited[inst.x] == 0 { visited[inst.x] = 1; (mut stack).push(inst.x) }
+            if visited[inst.y] == 0 { visited[inst.y] = 1; (mut stack).push(inst.y) }
+        } else if inst.op == JUMP || inst.op == SAVE || inst.op >= EOL && inst.op <= WORD_END {
+            if visited[inst.x] == 0 { visited[inst.x] = 1; (mut stack).push(inst.x) }
+        } else {
+            return false
+        }
+    }
+    true
 }
 
 fn dfa_new(re: Regex) -> Dfa {
@@ -55,6 +88,7 @@ fn dfa_new(re: Regex) -> Dfa {
         full: false,
         carried: false,
         words: words,
+        anchored: dfa_anchored(re),
     }
 }
 
@@ -172,6 +206,7 @@ fn dfa_step(
         if ws.pcs[i] != 0 { ws.next_origins[count] = i; count += 1 }
         i += 1
     }
+    if count == 0 && ws.dfa.anchored { return DFA_IDLE }
     dfa_intern(mut ws, count, ws.dfa.words && word_before(re, bytes, lo, pos + width))?
 }
 
@@ -192,6 +227,7 @@ fn dfa_walk(re: Regex, mut ws: Workspace, bytes: List[byte], lo: int, hi: int) -
     fallback,
 } {
     let utf8 = re.options.utf8
+    let anchored = ws.dfa.anchored
     var row = 0
     var pos = lo
     while pos < hi {
@@ -220,6 +256,7 @@ fn dfa_walk(re: Regex, mut ws: Workspace, bytes: List[byte], lo: int, hi: int) -
             if next == -2 { next = DFA_ACCEPT }
         }
         if next == DFA_ACCEPT { return true }
+        if anchored && next == DFA_IDLE { return false }
         row = next
         pos += width
     }
