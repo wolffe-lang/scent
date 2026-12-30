@@ -105,21 +105,38 @@ fn run(initial: opts.Options) -> int {
     var unique = List[List[byte]]()
     var names = List[str]()
     var lines = List[int]()
+    var table_size = 16
+    while table_size < patterns.len * 2 { table_size *= 2 }
+    let mask = table_size - 1
+    var slots = List[int]()
+    var si = 0
+    while si < table_size { (mut slots).push(-1); si += 1 }
     var pi = 0
     while pi < patterns.len {
+        let plen = patterns[pi].len
+        var h = 2166136261 & 1073741823
+        var hi = 0
+        while hi < plen {
+            h = h * 31 + patterns[pi][hi] as int + 1 & 1073741823
+            hi += 1
+        }
+        var slot = h & mask
         var duplicate = false
-        for previous in unique {
-            if previous.len == patterns[pi].len {
+        while slots[slot] >= 0 {
+            let idx = slots[slot]
+            if unique[idx].len == plen {
                 var equal = true
                 var bi = 0
-                while bi < previous.len {
-                    if previous[bi] != patterns[pi][bi] { equal = false; break }
+                while bi < plen {
+                    if unique[idx][bi] != patterns[pi][bi] { equal = false; break }
                     bi += 1
                 }
                 if equal { duplicate = true; break }
             }
+            slot = slot + 1 & mask
         }
         if !duplicate {
+            slots[slot] = unique.len
             (mut unique).push(copy patterns[pi])
             (mut names).push(source_names[pi])
             (mut lines).push(source_lines[pi])

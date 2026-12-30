@@ -388,6 +388,7 @@ pub struct ScanPlan {
     skip_prefilter: bool,
     lit: bytefind.LiteralPlan,
     whole_lit: bytefind.LiteralPlan,
+    multi: bytefind.MultiPlan,
 }
 
 /// Build the per-run scan plan once before walking files.
@@ -411,14 +412,25 @@ pub fn plan_new(flags: opts.Options, re: matcher.Matcher) -> ScanPlan {
     var has_term = false
     for b in needle { if b == term { has_term = true } }
     if has_term { needle = List[byte]() }
-    let utf8_lines = needle.len == 0 && re.utf8_prefix.len > 0
-    let literal_lines = (needle.len > 0 || utf8_lines) && !flags.invert && accelerated
-    let exact_mode = if needle.len > 0 && !utf8_lines && accelerated {
+    let multi = if needle.len == 0 && accelerated {
+        bytefind.multi_plan_new(matcher.multi_literals(re), flags.ignore_case)
+    } else {
+        bytefind.multi_plan_empty()
+    }
+    let utf8_lines = !multi.active && needle.len == 0 && re.utf8_prefix.len > 0
+    let literal_lines = (needle.len > 0 || multi.active || utf8_lines) &&
+        !flags.invert &&
+        accelerated
+    let exact_mode = if multi.active {
+        1
+    } else if needle.len > 0 && !utf8_lines && accelerated {
         matcher.exact_mode(re, flags.word, flags.whole, needle)
     } else {
         0
     }
-    let exact_span = exact_mode > 0 && matcher.exact_span(re, flags.word, flags.whole, needle)
+    let exact_span = !multi.active &&
+        exact_mode > 0 &&
+        matcher.exact_span(re, flags.word, flags.whole, needle)
     let skip_prefilter = exact_mode == 0 &&
         needle.len > 0 &&
         !utf8_lines &&
@@ -429,7 +441,7 @@ pub fn plan_new(flags: opts.Options, re: matcher.Matcher) -> ScanPlan {
         flags.listing == 0 &&
         !flags.quiet &&
         exact_mode > 0
-    let lit = if (literal_lines || invert_count_lines) && !utf8_lines {
+    let lit = if (literal_lines || invert_count_lines) && !utf8_lines && !multi.active {
         bytefind.plan_new(needle, flags.ignore_case)
     } else {
         bytefind.plan_new(List[byte](), false)
@@ -458,6 +470,7 @@ pub fn plan_new(flags: opts.Options, re: matcher.Matcher) -> ScanPlan {
         skip_prefilter: skip_prefilter,
         lit: lit,
         whole_lit: whole_lit,
+        multi: multi,
     }
 }
 
@@ -565,16 +578,27 @@ pub fn scan(
                             while last >= lo && buf[last] != term { last -= 1 }
                             if last >= lo {
                                 let total_lines = bytes_count(buf, term) - lines_before
-                                let cr = bytefind.count_lines_plan(
-                                    buf,
-                                    lo,
-                                    last,
-                                    term,
-                                    plan.lit,
-                                    plan.whole_lit,
-                                    plan.exact_mode,
-                                    buf.len + 1,
-                                )
+                                let cr = if plan.multi.active {
+                                    bytefind.count_multi_lines(
+                                        buf,
+                                        lo,
+                                        last,
+                                        term,
+                                        plan.multi,
+                                        buf.len + 1,
+                                    )
+                                } else {
+                                    bytefind.count_lines_plan(
+                                        buf,
+                                        lo,
+                                        last,
+                                        term,
+                                        plan.lit,
+                                        plan.whole_lit,
+                                        plan.exact_mode,
+                                        buf.len + 1,
+                                    )
+                                }
                                 let non_matched = total_lines - cr.matched
                                 if current.matches + non_matched >= flags.limit {
                                     current.matches = flags.limit
@@ -601,16 +625,27 @@ pub fn scan(
                                     } else {
                                         flags.limit - current.matches
                                     }
-                                    let cr = bytefind.count_lines_plan(
-                                        buf,
-                                        lo,
-                                        last,
-                                        term,
-                                        plan.lit,
-                                        plan.whole_lit,
-                                        plan.exact_mode,
-                                        limit_rem,
-                                    )
+                                    let cr = if plan.multi.active {
+                                        bytefind.count_multi_lines(
+                                            buf,
+                                            lo,
+                                            last,
+                                            term,
+                                            plan.multi,
+                                            limit_rem,
+                                        )
+                                    } else {
+                                        bytefind.count_lines_plan(
+                                            buf,
+                                            lo,
+                                            last,
+                                            term,
+                                            plan.lit,
+                                            plan.whole_lit,
+                                            plan.exact_mode,
+                                            limit_rem,
+                                        )
+                                    }
                                     current.matches += cr.matched
                                     if cr.matched > 0 &&
                                         (
@@ -637,14 +672,25 @@ pub fn scan(
                                     flags.listing == 0 &&
                                     flags.limit - current.matches > last - lo + 1 {
                                     in storage {
-                                        bytefind.collect_lines_3way(
-                                            buf,
-                                            lo,
-                                            last,
-                                            term,
-                                            plan.lit,
-                                            mut line_spans,
-                                        )
+                                        if plan.multi.active {
+                                            bytefind.collect_multi_lines_3way(
+                                                buf,
+                                                lo,
+                                                last,
+                                                term,
+                                                plan.multi,
+                                                mut line_spans,
+                                            )
+                                        } else {
+                                            bytefind.collect_lines_3way(
+                                                buf,
+                                                lo,
+                                                last,
+                                                term,
+                                                plan.lit,
+                                                mut line_spans,
+                                            )
+                                        }
                                     }
                                     if line_spans.used {
                                         let first = current.number - lines_before
@@ -990,6 +1036,8 @@ pub fn scan(
                                     } else {
                                         let hit = if utf8_lines {
                                             utf8.find_folded_prefix(buf, pos, last, re.utf8_prefix)
+                                        } else if plan.multi.active {
+                                            bytefind.find_multi(buf, pos, last, plan.multi)
                                         } else if plan.exact_mode == 3 {
                                             bytefind.find_word_plan(
                                                 buf,
@@ -1019,7 +1067,9 @@ pub fn scan(
                                             while start > end && buf[start - 1] != term {
                                                 start -= 1
                                             }
-                                            if !utf8_lines && buf[hit + nlen] == term {
+                                            if !utf8_lines &&
+                                                !plan.multi.active &&
+                                                buf[hit + nlen] == term {
                                                 end = hit + nlen
                                             } else {
                                                 end = bytefind.find(buf, hit, term)
