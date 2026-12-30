@@ -78,6 +78,42 @@ def main():
             ok = lines <= limit
             failed += not ok
             print(f'{"PASS" if ok else "FAIL"} search-skips-lines-{name} matched-lines={lines} at-most={limit}', flush=True)
+
+        # Dense inputs (~6,000 matching lines over 3 reads): an exact literal search must
+        # handle every whole line in the read without falling back to matcher.line_matches
+        # on every line (only lines cut across read edges may reach matcher.line_matches).
+        dense_lines = []
+        dense_size = 0
+        idx = 0
+        while dense_size < READ * READS - 100:
+            line = 'some words on line %05d needle' % idx if idx % 2 == 0 or idx < 2000 else 'some quiet words, line %05d' % idx
+            dense_lines.append(line)
+            dense_size += len(line.encode()) + 1
+            idx += 1
+        dense_data = ('\n'.join(dense_lines) + '\n').encode()
+        dense_path = tmp / 'dense-work'
+        dense_path.write_bytes(dense_data)
+        for name, locale, args in [
+                ('dense-count', 'C', ['-c', 'needle']),
+                ('dense-plain', 'C', ['needle']),
+                ('dense-number', 'C', ['-n', 'needle']),
+                ('dense-context', 'C', ['-C', '2', 'needle']),
+                ('dense-c-icase', 'C', ['-c', '-i', 'nEEdle']),
+                ('dense-utf8', 'C.UTF-8', ['-c', 'needle']),
+                ('dense-utf8-icase', 'C.UTF-8', ['-c', '-i', 'nEEdle']),
+                ('dense-invert-count', 'C', ['-v', '-c', 'needle'])]:
+            runs = {}
+            for engine in ('auto', 'vm'):
+                env = dict(os.environ, LC_ALL=locale, SCENT_MATCH_ENGINE=engine)
+                runs[engine] = subprocess.run([exe, *args, dense_path], env=env, stdin=subprocess.DEVNULL, capture_output=True)
+                if runs[engine].returncode != 0:
+                    raise ValueError((name, engine, runs[engine].returncode, runs[engine].stderr[:200]))
+            if runs['auto'].stdout != runs['vm'].stdout:
+                raise ValueError(f'search-work: dense {name} engines print different bytes for {args}')
+            lines, limit = runs['auto'].stderr.count(b'line\n'), READS + 2
+            ok = lines <= limit
+            failed += not ok
+            print(f'{"PASS" if ok else "FAIL"} search-dense-{name} matched-lines={lines} at-most={limit}', flush=True)
     return int(failed != 0)
 
 
