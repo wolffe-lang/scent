@@ -95,6 +95,35 @@ def main():
         count, writes, out = puts(['--line-buffered', '-v', 'absent'], data)
         verdict('output-line-mode', count, len(out), len(out))
         blocks('output-line-mode', writes, len(lines), len(out))
+
+        # Dense context (-C2 on all-matching lines, -C1 on alternating lines): every line is
+        # already printed on selection or as trailing context, so reader.save must not copy
+        # already-printed lines into the leading-context history ring.
+        save_src = tmp / 'save-probe' / 'src'
+        shutil.copytree(ROOT / 'src', save_src)
+        rpath = save_src / 'reader/reader.lu'
+        rtext = rpath.read_text(encoding='utf-8')
+        site = '    if h.rows.len < flags.before {\n'
+        if rtext.count(site) != 1:
+            raise ValueError('output-work: need one reader.save probe site')
+        rpath.write_text(rtext.replace(site, '    eprint("save")\n' + site), encoding='utf-8')
+        save_exe = tmp / 'save-probe' / 'scent'
+        subprocess.run([os.environ['WOLF'], 'build', '--deny-warnings', 'src/scent.lu', '-o', save_exe],
+                       cwd=tmp / 'save-probe', check=True)
+        for name, args, body in [
+                ('context-save-dense', ['-C2', 'needle'], b'alpha beta gamma needle\n' * 2000),
+                ('context-save-alt', ['-C1', 'needle'], (b'alpha needle\nquiet line\n') * 1000)]:
+            (tmp / 'ctx-data').write_bytes(body)
+            plain_r = subprocess.run([built['plain'], *args, 'ctx-data'], cwd=tmp, env=dict(os.environ, LC_ALL='C'),
+                                     stdin=subprocess.DEVNULL, capture_output=True, check=True)
+            probe_r = subprocess.run([save_exe, *args, 'ctx-data'], cwd=tmp, env=dict(os.environ, LC_ALL='C'),
+                                     stdin=subprocess.DEVNULL, capture_output=True, check=True)
+            if plain_r.stdout != probe_r.stdout:
+                raise ValueError(f'output-work: save probe changed stdout for {name}')
+            saves = probe_r.stderr.count(b'save\n')
+            ok = saves == 0
+            failed += not ok
+            print(f'{"PASS" if ok else "FAIL"} {name} saves={saves} want=0', flush=True)
     return int(failed != 0)
 
 
