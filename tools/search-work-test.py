@@ -161,6 +161,38 @@ def main():
             ok = lines <= limit
             failed += not ok
             print(f'{"PASS" if ok else "FAIL"} search-dense-{name} matched-lines={lines} at-most={limit}', flush=True)
+
+        # Long lines (> 96 KiB read chunk): exact substring counting must stream across
+        # chunk boundaries without handing every spanning line to matcher.line_matches,
+        # including matches split right across the 98,304-byte read boundary.
+        body = (b'abcdefghij klmnopqrst uvwxyz0123 ' * 4000)[:131000]
+        seam = b'a' * (READ - 3) + b'needle' + b'b' * 30000 + b'\n'
+        long_data = (
+            seam
+            + body + b' needle\n'
+            + body + b' quiet!\n'
+            + body + b' needle\n'
+            + body + b' quiet!\n'
+            + b'x' * (READ + 500) + b' needle'
+        )
+        long_path = tmp / 'long-lines'
+        long_path.write_bytes(long_data)
+        for name, locale, args in [
+                ('long-lines-count', 'C', ['-c', 'needle']),
+                ('long-lines-icase', 'C.UTF-8', ['-c', '-i', 'nEEdle']),
+                ('long-lines-quiet', 'C', ['-q', 'needle'])]:
+            runs = {}
+            for engine in ('auto', 'vm'):
+                env = dict(os.environ, LC_ALL=locale, SCENT_MATCH_ENGINE=engine)
+                runs[engine] = subprocess.run([exe, *args, long_path], env=env, stdin=subprocess.DEVNULL, capture_output=True)
+                if runs[engine].returncode != 0:
+                    raise ValueError((name, engine, runs[engine].returncode, runs[engine].stderr[:200]))
+            if runs['auto'].returncode != runs['vm'].returncode or runs['auto'].stdout != runs['vm'].stdout:
+                raise ValueError(f'search-work: {name} engines print different bytes for {args}')
+            lines, limit = runs['auto'].stderr.count(b'line\n'), 0
+            ok = lines <= limit
+            failed += not ok
+            print(f'{"PASS" if ok else "FAIL"} search-{name} matched-lines={lines} at-most={limit}', flush=True)
     return int(failed != 0)
 
 
