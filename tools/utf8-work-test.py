@@ -103,7 +103,51 @@ def run(tmp, full):
     return int(not ok)
 
 
+def dense_work(tmp):
+    """Count FOLD_DATA searches and locale_next decodes on dense ASCII UTF-8 workloads."""
+    src = tmp / 'dense-src'
+    shutil.copytree(ROOT / 'src', src)
+
+    def insert(file, old, new):
+        path = src / file
+        text = path.read_text(encoding='utf-8')
+        if text.count(old) != 1:
+            raise ValueError(f'utf8-work: need one probe site for {old!r} in {file}')
+        path.write_text(text.replace(old, new), encoding='utf-8')
+
+    insert('re/prefilter.lu', '    var at = fold_start(cp)\n', '    eprint("fold")\n    var at = fold_start(cp)\n')
+    insert('re/utf8.lu', 'pub fn locale_next(bytes: List[byte], at: int, end: int) -> (int, int) {\n',
+           'pub fn locale_next(bytes: List[byte], at: int, end: int) -> (int, int) {\n    eprint("decode")\n')
+    exe = tmp / 'dense-probe'
+    subprocess.run([os.environ['WOLF'], 'build', '--deny-warnings', 'dense-src/scent.lu', '-o', exe], cwd=tmp, check=True)
+
+    dense = tmp / 'dense-ascii.txt'
+    line = b'alpha beta gamma delta epsilon zeta needle\n'
+    dense.write_bytes(line * 120)
+    env = dict(os.environ, LC_ALL='C.UTF-8')
+    failed = 0
+    for name, args, max_folds, max_decodes in [
+            ('dense-utf8-icase', ['-c', '-i', 'needle'], 0, 16),
+            ('dense-utf8', ['-c', 'needle'], 0, 16),
+            ('dense-utf8-icase-print', ['-i', 'needle'], 0, 16),
+            ('dense-utf8-multi-icase', ['-Fi', '-c', '-e', 'needle', '-e', 'zebra'], 0, 6000)]:
+        auto = subprocess.run([exe, *args, dense], env=dict(env, SCENT_MATCH_ENGINE='auto'), capture_output=True, check=True)
+        vm = subprocess.run([exe, *args, dense], env=dict(env, SCENT_MATCH_ENGINE='vm'), capture_output=True, check=True)
+        if auto.stdout != vm.stdout:
+            raise ValueError(f'utf8-work: {name} auto vs vm stdout differ')
+        lines = auto.stderr.splitlines()
+        folds = lines.count(b'fold')
+        decodes = lines.count(b'decode')
+        ok = folds <= max_folds and decodes <= max_decodes
+        failed += not ok
+        print(f'{"PASS" if ok else "FAIL"} utf8-{name}-work folds={folds} (max {max_folds}) decodes={decodes} (max {max_decodes})',
+              flush=True)
+    return int(failed != 0)
+
+
 if __name__ == '__main__':
     (ROOT / 'target').mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / 'target') as directory:
-        sys.exit(run(Path(directory), '--full' in sys.argv))
+        rc = run(Path(directory), '--full' in sys.argv)
+        rc |= dense_work(Path(directory))
+        sys.exit(rc)
