@@ -147,6 +147,74 @@ pub fn search_literal(compiled: Matcher) -> List[byte] {
     if run.len > 2 || run.len == 2 && compiled.utf8_prefix.len == 0 then run else List[byte]()
 }
 
+fn filter_is_byte_mode(r: re.Regex, units: List[int]) -> bool {
+    if units.len == 0 { return false }
+    if !r.options.utf8 {
+        for u in units { if u < 0 || u > 255 { return false } }
+        return true
+    }
+    if !r.options.icase { return re.literal_bytes(units).len > 0 }
+    re.ascii_run(units).len == units.len
+}
+
+fn filter_exact_bytes(r: re.Regex, units: List[int], needle: List[byte]) -> bool {
+    if units.len == 0 || needle.len == 0 { return false }
+    if !r.options.utf8 {
+        if needle.len != units.len { return false }
+        for u in units { if u < 0 || u > 255 { return false } }
+        return true
+    }
+    if !r.options.icase {
+        let raw = re.literal_bytes(units)
+        return raw.len > 0 && needle.len == raw.len
+    }
+    let run = re.ascii_run(units)
+    run.len == units.len && needle.len == run.len
+}
+
+/// Whether finding `needle` in a line is both necessary and sufficient for
+/// selection without invoking the full matcher.
+pub fn exact_literal(compiled: Matcher, word: bool, whole: bool, needle: List[byte]) -> bool {
+    if needle.len == 0 || word || whole { return false }
+    if compiled.syntax == "F" { return compiled.literal.patterns.len == 1 }
+    let r = compiled.regular
+    if compiled.syntax == "U" {
+        return r.filters.len == 1 &&
+            r.filters[0].exact &&
+            filter_exact_bytes(r, r.filters[0].units, needle)
+    }
+    r.starts.len == 1 &&
+        !r.backrefs[0] &&
+        r.filters.len == 1 &&
+        r.filters[0].exact &&
+        filter_exact_bytes(r, r.filters[0].units, needle)
+}
+
+/// Whether span extraction for an exact literal does not depend on prior line_matches state.
+pub fn exact_span(compiled: Matcher, word: bool, whole: bool, needle: List[byte]) -> bool {
+    if !exact_literal(compiled, word, whole, needle) { return false }
+    if compiled.syntax == "F" { return true }
+    let r = compiled.regular
+    r.span_filters.len == 1 &&
+        r.span_filters[0].exact &&
+        filter_is_byte_mode(r, r.span_filters[0].units) &&
+        !r.verify[0]
+}
+
+/// Whether the regex prefilter checks the exact same literal the chunk search already found.
+pub fn skip_prefilter(compiled: Matcher, needle: List[byte]) -> bool {
+    if needle.len == 0 || compiled.syntax == "F" || compiled.syntax == "U" { return false }
+    let r = compiled.regular
+    r.filters.len == 1 && !r.filters[0].exact && filter_exact_bytes(r, r.filters[0].units, needle)
+}
+
+/// Toggle regex prefiltering on this workspace and return the prior setting.
+pub fn set_prefilters(mut ws: Workspace, enabled: bool) -> bool {
+    let prev = ws.regular.prefilters
+    ws.regular.prefilters = enabled
+    prev
+}
+
 /// Select a line, including empty matches, before requesting its spans.
 pub fn line_matches(
     compiled: Matcher,

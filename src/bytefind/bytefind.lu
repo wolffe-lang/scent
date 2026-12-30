@@ -82,6 +82,181 @@ pub fn folded_shifts(needle: List[byte]) -> List[int] {
     shifts
 }
 
+/// Precomputed byte-search metadata reused across reads and files.
+pub struct LiteralPlan {
+    needle: List[byte],
+    icase: bool,
+    rare_off: int,
+    rare_byte: byte,
+    rare_alt: byte,
+    check_off: int,
+    check_byte: byte,
+    check_bit: int,
+}
+
+/// Monotonic per-chunk SIMD search cursors for case-insensitive two-byte scans.
+pub struct ChunkCursor {
+    next_lo: int,
+    next_hi: int,
+}
+
+/// Initialize an empty cursor for a new read buffer.
+pub fn cursor_new() -> ChunkCursor {
+    ChunkCursor { next_lo: -1, next_hi: -1 }
+}
+
+fn byte_rank(b: int) -> int {
+    if b == 32 { return 100 }
+    if b == 101 || b == 69 { return 90 }
+    if b == 116 || b == 84 || b == 97 || b == 65 || b == 111 || b == 79 { return 85 }
+    if b == 105 || b == 73 || b == 110 || b == 78 || b == 115 || b == 83 { return 80 }
+    if b == 114 || b == 82 || b == 104 || b == 72 { return 75 }
+    if b == 108 || b == 76 || b == 100 || b == 68 { return 65 }
+    if b >= 97 && b <= 122 || b >= 65 && b <= 90 { return 50 }
+    if b >= 48 && b <= 57 { return 30 }
+    if b >= 128 { return 10 }
+    5
+}
+
+/// Build a reusable SIMD rare-byte search plan for a literal (lowercase ASCII if icase).
+pub fn plan_new(needle: List[byte], icase: bool) -> LiteralPlan {
+    if needle.len == 0 {
+        return LiteralPlan {
+            needle: List[byte](),
+            icase: icase,
+            rare_off: 0,
+            rare_byte: 0 as byte,
+            rare_alt: 0 as byte,
+            check_off: 0,
+            check_byte: 0 as byte,
+            check_bit: 0,
+        }
+    }
+    var best_off = 0
+    var best_rank = 1000
+    var i = 0
+    while i < needle.len {
+        let u = needle[i] as int
+        var rank = byte_rank(u)
+        if icase && case_bit(u) != 0 { rank += 40 }
+        if rank < best_rank {
+            best_rank = rank
+            best_off = i
+        }
+        i += 1
+    }
+    let ru = needle[best_off] as int
+    let rare_byte = needle[best_off]
+    let rare_alt = (if icase then ru ^ case_bit(ru) else ru) as byte
+    var check_off = best_off
+    if needle.len > 1 {
+        var second_rank = 1000
+        i = 0
+        while i < needle.len {
+            if i != best_off {
+                let u = needle[i] as int
+                var rank = byte_rank(u)
+                if needle[i] == rare_byte { rank += 200 }
+                if rank < second_rank {
+                    second_rank = rank
+                    check_off = i
+                }
+            }
+            i += 1
+        }
+    }
+    let cu = needle[check_off] as int
+    LiteralPlan {
+        needle: copy needle,
+        icase: icase,
+        rare_off: best_off,
+        rare_byte: rare_byte,
+        rare_alt: rare_alt,
+        check_off: check_off,
+        check_byte: needle[check_off],
+        check_bit: if icase then case_bit(cu) else 0,
+    }
+}
+
+/// Find the next occurrence of plan.needle in [from, hi) using vector bytes_find.
+/// `cur` caches monotonic case-insensitive cursors for the current buffer.
+pub fn find_plan(
+    buf: List[byte],
+    from: int,
+    hi: int,
+    plan: LiteralPlan,
+    mut cur: ChunkCursor,
+) -> int {
+    let size = plan.needle.len
+    if size == 0 { return -1 }
+    let roff = plan.rare_off
+    let end_pos = hi - size + roff + 1
+    var search = from + roff
+    if search >= end_pos { return -1 }
+    if !plan.icase {
+        let rbyte = plan.rare_byte
+        let coff = plan.check_off
+        let cbyte = plan.check_byte
+        while search < end_pos {
+            let hit = bytes_find(buf, rbyte, search) else { return -1 }
+            if hit >= end_pos { return -1 }
+            let at = hit - roff
+            if size == 1 { return at }
+            if buf[at + coff] == cbyte {
+                var i = 0
+                while i < size && buf[at + i] == plan.needle[i] { i += 1 }
+                if i == size { return at }
+            }
+            search = hit + 1
+        }
+        return -1
+    }
+    let coff = plan.check_off
+    let cbyte = plan.check_byte as int
+    let cbit = plan.check_bit
+    if plan.rare_byte == plan.rare_alt {
+        let rbyte = plan.rare_byte
+        while search < end_pos {
+            let hit = bytes_find(buf, rbyte, search) else { return -1 }
+            if hit >= end_pos { return -1 }
+            let at = hit - roff
+            if size == 1 { return at }
+            if buf[at + coff] as int | cbit == cbyte {
+                var i = 0
+                while i < size {
+                    let u = plan.needle[i] as int
+                    if buf[at + i] as int | case_bit(u) != u { break }
+                    i += 1
+                }
+                if i == size { return at }
+            }
+            search = hit + 1
+        }
+        return -1
+    }
+    let rlo = plan.rare_byte
+    let rhi = plan.rare_alt
+    while search < end_pos {
+        if cur.next_lo < search { cur.next_lo = bytes_find(buf, rlo, search) else buf.len }
+        if cur.next_hi < search { cur.next_hi = bytes_find(buf, rhi, search) else buf.len }
+        let hit = if cur.next_lo < cur.next_hi then cur.next_lo else cur.next_hi
+        if hit >= end_pos { return -1 }
+        let at = hit - roff
+        if size == 1 { return at }
+        if buf[at + coff] as int | cbit == cbyte {
+            var i = 0
+            while i < size {
+                let u = plan.needle[i] as int
+                if buf[at + i] as int | case_bit(u) != u { break }
+                i += 1
+            }
+            if i == size { return at }
+        }
+        search = hit + 1
+    }
+    -1
+}
+
 /// Like find_literal, for a nonempty lowercase ASCII-folded needle and its
 /// folded_shifts table. Punctuation and high bytes still compare exactly.
 pub fn find_folded_literal(
