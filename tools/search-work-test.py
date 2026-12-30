@@ -101,15 +101,40 @@ def main():
                 ('dense-c-icase', 'C', ['-c', '-i', 'nEEdle']),
                 ('dense-utf8', 'C.UTF-8', ['-c', 'needle']),
                 ('dense-utf8-icase', 'C.UTF-8', ['-c', '-i', 'nEEdle']),
-                ('dense-invert-count', 'C', ['-v', '-c', 'needle'])]:
+                ('dense-invert-count', 'C', ['-v', '-c', 'needle']),
+                ('dense-whole', 'C', ['-x', '-c', 'needle']),
+                ('dense-whole-utf8', 'C.UTF-8', ['-x', '-c', 'needle']),
+                ('dense-whole-utf8-icase', 'C.UTF-8', ['-x', '-i', '-c', 'nEEdle']),
+                ('dense-word', 'C', ['-w', '-c', 'needle'])]:
             runs = {}
             for engine in ('auto', 'vm'):
                 env = dict(os.environ, LC_ALL=locale, SCENT_MATCH_ENGINE=engine)
                 runs[engine] = subprocess.run([exe, *args, dense_path], env=env, stdin=subprocess.DEVNULL, capture_output=True)
+                if runs[engine].returncode not in (0, 1):
+                    raise ValueError((name, engine, runs[engine].returncode, runs[engine].stderr[:200]))
+            if runs['auto'].returncode != runs['vm'].returncode or runs['auto'].stdout != runs['vm'].stdout:
+                raise ValueError(f'search-work: dense {name} engines print different bytes for {args}')
+            lines, limit = runs['auto'].stderr.count(b'line\n'), READS + 2
+            ok = lines <= limit
+            failed += not ok
+            print(f'{"PASS" if ok else "FAIL"} search-dense-{name} matched-lines={lines} at-most={limit}', flush=True)
+
+        # Also verify exact -x with actual whole-line matches mixed into dense input.
+        whole_lines = [b'needle\n' if i % 10 == 0 else (b'prefix needle suffix %05d\n' % i) for i in range(10000)]
+        whole_path = tmp / 'whole-work'
+        whole_path.write_bytes(b''.join(whole_lines))
+        for name, locale, args in [
+                ('whole-hits-count', 'C', ['-x', '-c', 'needle']),
+                ('whole-hits-plain', 'C', ['-x', 'needle']),
+                ('whole-hits-utf8-icase', 'C.UTF-8', ['-x', '-i', '-c', 'nEEdle'])]:
+            runs = {}
+            for engine in ('auto', 'vm'):
+                env = dict(os.environ, LC_ALL=locale, SCENT_MATCH_ENGINE=engine)
+                runs[engine] = subprocess.run([exe, *args, whole_path], env=env, stdin=subprocess.DEVNULL, capture_output=True)
                 if runs[engine].returncode != 0:
                     raise ValueError((name, engine, runs[engine].returncode, runs[engine].stderr[:200]))
             if runs['auto'].stdout != runs['vm'].stdout:
-                raise ValueError(f'search-work: dense {name} engines print different bytes for {args}')
+                raise ValueError(f'search-work: {name} engines print different bytes for {args}')
             lines, limit = runs['auto'].stderr.count(b'line\n'), READS + 2
             ok = lines <= limit
             failed += not ok
