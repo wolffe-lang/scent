@@ -142,6 +142,32 @@ def main():
                 raise ValueError(f'automaton-work: the {name} read does not fit the cache alone')
         _, vm, _ = count(exe, args, files('turns', (first + second) * READS, 1), 'C')
         verdict('automaton-makes-room-for-a-new-read', vm == 0, f'reads={2 * READS} vm-lines={vm}')
+
+        # An anchored pattern whose line start immediately reaches the empty state must stop
+        # without reading the rest of the line.
+        dead_src = tmp / 'dead-src'
+        shutil.copytree(ROOT / 'src', dead_src)
+        dfa_path = dead_src / 're/dfa.lu'
+        dfa_text = dfa_path.read_text(encoding='utf-8')
+        old_table = '            next = ws.dfa.table[row + unit]\n'
+        if dfa_text.count(old_table) != 1:
+            raise ValueError('automaton-work: need one dfa table lookup probe site')
+        dfa_path.write_text(
+            dfa_text.replace(old_table, '            eprint("byte")\n' + old_table),
+            encoding='utf-8',
+        )
+        dead_exe = tmp / 'dead-probe'
+        subprocess.run([os.environ['WOLF'], 'build', '--deny-warnings', 'dead-src/scent.lu', '-o', dead_exe],
+                       cwd=tmp, check=True)
+        dead_file = tmp / 'dead-lines'
+        dead_file.write_bytes((b'z' + b'a' * 60 + b' needle\n') * 120)
+        dead_run = subprocess.run([dead_exe, '-E', '-c', '^[a-m]+ .*needle$', dead_file],
+                                  env=dict(os.environ, LC_ALL='C', SCENT_MATCH_ENGINE='auto'),
+                                  stdin=subprocess.DEVNULL, capture_output=True)
+        if dead_run.returncode != 1 or dead_run.stdout != b'0\n':
+            raise ValueError(f'automaton-work: unexpected anchored result rc={dead_run.returncode} out={dead_run.stdout!r}')
+        reads = dead_run.stderr.count(b'byte\n')
+        verdict('automaton-dead-state-anchor', reads <= 240, f'table-reads={reads} lines=120 max=240')
     return int(failed != 0)
 
 
