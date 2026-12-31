@@ -241,6 +241,42 @@ def main():
         failed += not ok
         print(f'{"PASS" if ok else "FAIL"} walk-recursive-syscalls lstats={lstats} (max 1) '
               f'out_fstats={out_fstats} (max 1) spans_new={spans_new} (max 1)', flush=True)
+
+        # Regex prefilter -c ('ne+dle [0-9]{3} in') and 512..2047 B count scans with
+        # common rare-byte literals must use 3-way 2-byte shifts2 instead of looping
+        # through find_plan per hit.
+        pf_src = tmp / 'pf-probe' / 'src'
+        shutil.copytree(ROOT / 'src', pf_src)
+        pf_bpath = pf_src / 'bytefind/bytefind.lu'
+        pf_btext = pf_bpath.read_text(encoding='utf-8')
+        fp_old = 'pub fn find_plan(\n'
+        if pf_btext.count(fp_old) != 1:
+            raise ValueError('search-work: need one find_plan probe site in bytefind.lu')
+        idx_brace = pf_btext.index(') -> int {\n', pf_btext.index(fp_old)) + len(') -> int {\n')
+        pf_bpath.write_text(pf_btext[:idx_brace] + '    eprint("find_plan")\n' + pf_btext[idx_brace:], encoding='utf-8')
+        pf_exe = tmp / 'pf-probe' / 'probe'
+        subprocess.run([os.environ['WOLF'], 'build', '--deny-warnings', 'src/scent.lu', '-o', pf_exe],
+                       cwd=tmp / 'pf-probe', check=True)
+        regex_path = tmp / 'regex-pf'
+        regex_path.write_bytes(text('here is a needle 123 in a quiet haystack'))
+        small_path = tmp / 'small-1k'
+        small_path.write_bytes(b'alpha beta delta gamma line\n' * 40)
+        for name, args, target in [
+                ('regex-prefilter-3way', ['-c', '-E', 'ne+dle [0-9]{3} in'], regex_path),
+                ('small-count-shifts2', ['-c', 'needle'], small_path)]:
+            runs = {}
+            for engine in ('auto', 'vm'):
+                env = dict(os.environ, LC_ALL='C', SCENT_MATCH_ENGINE=engine)
+                runs[engine] = subprocess.run([pf_exe, *args, target], env=env,
+                                              stdin=subprocess.DEVNULL, capture_output=True)
+                if runs[engine].returncode not in (0, 1):
+                    raise ValueError((name, engine, runs[engine].returncode, runs[engine].stderr[:200]))
+            if runs['auto'].returncode != runs['vm'].returncode or runs['auto'].stdout != runs['vm'].stdout:
+                raise ValueError(f'search-work: {name} auto vs vm stdout differ')
+            fp_calls = runs['auto'].stderr.count(b'find_plan\n')
+            ok = fp_calls == 0
+            failed += not ok
+            print(f'{"PASS" if ok else "FAIL"} {name} find_plan={fp_calls} (max 0)', flush=True)
     return int(failed != 0)
 
 
