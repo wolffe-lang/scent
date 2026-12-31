@@ -10,6 +10,14 @@
 
 - A search for a pattern that must hold one literal passes over the lines without it a whole read at a time with `-n`, `-b`, `-o`, context, colour and `--line-buffered` too, and in UTF-8 locales with and without `-i`. Before, it did so only in the C locale with none of those options, and with `-F -i` in UTF-8. Output is unchanged.
 
+- A read that a signal interrupts is tried again, for searched files, standard input, `-f` pattern files and `--exclude-from` files, as GNU grep does. scent said `Interrupted system call` and exited 2.
+
+- With standard output closed, a search that selects a line now reports `write error: Bad file descriptor`, as GNU grep does. It could say that the input file is also the output.
+
+- `-F` with several patterns that fold within ASCII no longer hands matching lines to the matcher one by one: on counted inputs where over 9,500 lines went, 2 do. `-o` with one plain literal and no `-m` asks for no further spans line by line: 2 such requests where there were 11,568. Output is unchanged.
+
+- `-c`, `-q`, `-l` and `-L` for one plain literal pass through a line longer than a read without gathering it: 0 matcher calls on counted long lines. A recursive search asks about each listed file once less: 1 `lstat` where there were 106 on a counted tree. Small files under `-c`, and plain printed matches in them, set up no streaming storage. Output is unchanged.
+
 - A search for one literal that decides a line by itself (a plain pattern, `-x`, or `-w` in the C locale) no longer hands the lines that hold it to the matcher one by one, however many they are: on counted inputs where 6,347 to 10,000 lines did, 2 do. Output is unchanged.
 
 - In a UTF-8 locale, ASCII text is no longer decoded byte by byte: three counted searches go from over 9,000 decodes to 12, and three from over 5,000 case-folding lookups to none. Output is unchanged.

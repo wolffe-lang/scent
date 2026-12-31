@@ -53,9 +53,14 @@ feeds each operand through `reader.scan` to the byte writer in `out`.
   passed over are counted, printed as trailing context (`trail`) or kept as leading
   context (`keep`). Where the literal alone decides a line (`matcher.exact_mode`: a
   plain literal, `-x`, or `-w` in the C locale), matching lines are found or counted in
-  the chunk search however common they are, and `-v -c` counts the rest. `-v` otherwise,
-  several literals and a read with a NUL go line by line, and so does the rest of a read
-  where a literal that does not decide the line turns out to be common. The plan for a
+  the chunk search however common they are, and `-v -c` counts the rest. Several `-F`
+  patterns that fold within ASCII are looked for together (`bytefind.MultiPlan`), and an
+  unlimited `-o` for a plain literal prints spans from the chunk search. A line longer
+  than a read is passed through, not gathered, where only a count or a name is wanted.
+  A regular file of up to 4 KiB may be answered before the streaming state is set up, but
+  only after a second read has returned end of file. `-v` otherwise and a read with a NUL
+  go line by line, and so does the rest of a read where a literal that does not decide
+  the line turns out to be common. Every read is tried again after `EINTR`. The plan for a
   search (`reader.plan_new`) is made once a run.
   Each read/format/output turn has a temporary region. Carried bytes,
   context buffers live in a separate explicit region. The matcher
