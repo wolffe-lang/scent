@@ -142,6 +142,76 @@ ssize_t read(int fd, void *buf, size_t count) {
    gcount+=1
  assert gfail==0,f'reader-eof-growth: {gfail}/{gcount} failed'
  print(f'PASS reader-eof-growth: {gcount} byte-identical tuples across {len(bins)} engines; SKIP=0')
+ # Interrupted read (EINTR) witnesses for searched files and -f pattern files:
+ # a read interrupted by a signal must retry instead of failing with exit 2.
+ eintr_c=pathlib.Path(directory)/'eintr_read.c'
+ eintr_so=pathlib.Path(directory)/'eintr_read.so'
+ eintr_c.write_text('''#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+ssize_t read(int fd, void *buf, size_t count) {
+    static ssize_t (*real_read)(int, void *, size_t);
+    static int calls;
+    if (!real_read) real_read = dlsym(RTLD_NEXT, "read");
+    const char *file = getenv("SCENT_EINTR_FIXTURE");
+    struct stat input, fixture;
+    if (!file || fstat(fd, &input) || stat(file, &fixture) ||
+        input.st_ino != fixture.st_ino || input.st_dev != fixture.st_dev)
+        return real_read(fd, buf, count);
+    const char *on_s = getenv("SCENT_EINTR_ON");
+    const char *cnt_s = getenv("SCENT_EINTR_COUNT");
+    int on = on_s ? atoi(on_s) : 1;
+    int cnt = cnt_s ? atoi(cnt_s) : 1;
+    int cur = ++calls;
+    if (cur >= on && cur < on + cnt) {
+        errno = EINTR;
+        return -1;
+    }
+    return real_read(fd, buf, count);
+}
+''')
+ subprocess.run(['cc','-shared','-fPIC','-Wall','-Wextra','-Werror',str(eintr_c),'-ldl','-o',str(eintr_so)],check=True)
+ epath=pathlib.Path(directory)/'eintr.txt'
+ ppath=pathlib.Path(directory)/'pats.txt'
+ eintr_cases=[
+  ('file-eintr-r1','file',b'needle first\nother line\n',None,1,1,[[],['-c'],['-q'],['-C','1']]),
+  ('file-eintr-r1-twice','file',b'needle first\nother line\n',None,1,2,[[],['-c']]),
+  ('file-eintr-r2','file',b'needle first\nother line\n',None,2,1,[[],['-c'],['-C','1']]),
+  ('file-eintr-r2-unterminated','file',b'needle first',None,2,1,[[],['-c']]),
+  ('file-eintr-r2-twice','file',b'needle first\n',None,2,2,[[],['-c']]),
+  ('patfile-eintr-r1','pat',b'needle first\nother line\nzebra tail\n',b'needle\nzebra\n',1,1,[[],['-c']]),
+  ('patfile-eintr-r1-twice','pat',b'needle first\nother line\nzebra tail\n',b'needle\nzebra\n',1,2,[[],['-c']]),
+  ('patfile-eintr-r2','pat',b'needle first\nother line\nzebra tail\n',b'needle\nzebra\n',2,1,[[],['-c']]),
+  ('patfile-eintr-r2-twice','pat',b'needle first\nother line\nzebra tail\n',b'needle\nzebra\n',2,2,[[]]),
+ ]
+ ecount=0
+ efail=0
+ for cname,kind,data,pats,on,cnt,flag_sets in eintr_cases:
+  epath.write_bytes(data)
+  if pats is not None:ppath.write_bytes(pats)
+  fixture=ppath if kind=='pat' else epath
+  for flags in flag_sets:
+   argv=['grep','-F',*flags,'-f','pats.txt','eintr.txt'] if kind=='pat' else ['grep','-F',*flags,'needle','eintr.txt']
+   answers=[]
+   merged=[]
+   for binary in bins:
+    env=dict(os.environ,LC_ALL='C',LD_PRELOAD=str(eintr_so),SCENT_EINTR_FIXTURE=str(fixture.resolve()),SCENT_EINTR_ON=str(on),SCENT_EINTR_COUNT=str(cnt))
+    p=subprocess.run(argv,executable=str(binary),cwd=directory,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env)
+    answers.append((p.returncode,p.stdout,p.stderr))
+    pm=subprocess.run(argv,executable=str(binary),cwd=directory,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,env=env)
+    merged.append((pm.returncode,pm.stdout))
+   ok=all(answer==answers[0] for answer in answers) and all(m==merged[0] for m in merged)
+   if not ok:
+    efail+=1
+    print(f'FAIL reader-eof-eintr {cname} {flags}: answers={answers!r} merged={merged!r}',flush=True)
+   ecount+=1
+ assert efail==0,f'reader-eof-eintr: {efail}/{ecount} failed'
+ print(f'PASS reader-eof-eintr: {ecount} byte-identical tuples across {len(bins)} engines; SKIP=0')
 # Keep the named binary/context regression and expanded fresh-file controls
 # in the existing CI reader gate, without changing workflows or tiers.
 subprocess.run(['python3','-I',str(root/'tools/ct08-record-test')],check=True)
