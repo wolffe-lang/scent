@@ -49,8 +49,7 @@ fn scan(
         state.error = true
         return
     }
-    var info = [2, 0, 0]
-    if out_id.regular {
+    let info = if out_id.regular {
         let rec = fs_fstat_record(fd) else List[int]()
         if rec.len > 10 && rec[0] == 0 && rec[9] == out_id.dev && rec[10] == out_id.ino {
             if !o.silent {
@@ -61,9 +60,9 @@ fn scan(
             if fd != 0 { fs_close(fd) else |_| {} }
             return
         }
-        if rec.len >= 2 { info = rec }
+        if rec.len >= 2 then rec else [2, 0, 0]
     } else {
-        info = fs_fstat(fd) else [2, 0, 0]
+        fs_fstat(fd) else [2, 0, 0]
     }
     if o.limit == 0 && info[0] != 1 {
         if o.count && o.listing == 0 && !o.quiet { out.count(mut writer, o, name, 0) }
@@ -130,7 +129,13 @@ fn visit(
         scan(flags, re, plan, out_id, mut ws, mut line_spans, path, mut state, mut writer)
         return
     }
-    let link = fs.lstat(path) else |_| {
+    if root && fs_is_file(path) {
+        if !excluded(flags, path, basename, true, false) {
+            scan(flags, re, plan, out_id, mut ws, mut line_spans, path, mut state, mut writer)
+        }
+        return
+    }
+    let link = fs_lstat(path) else |_| {
         if excluded(flags, path, basename, root, false) { return }
         if !flags.silent {
             let code = os_error()
@@ -140,10 +145,10 @@ fn visit(
         state.error = true
         return
     }
-    if link.kind == 3 && !root && !flags.dereference { return }
+    if link[0] == 3 && !root && !flags.dereference { return }
     var info = link
-    if info.kind == 3 {
-        info = fs.stat(path) else |_| {
+    if info[0] == 3 {
+        info = fs_stat(path) else |_| {
             if excluded(flags, path, basename, root, false) { return }
             if !flags.silent {
                 let code = os_error()
@@ -154,12 +159,15 @@ fn visit(
             return
         }
     }
-    if excluded(flags, path, basename, root, info.kind == 1) { return }
-    if info.kind == 1 {
+    let kind = info[0]
+    if excluded(flags, path, basename, root, kind == 1) { return }
+    if kind == 1 {
         if flags.directories == 2 { return }
         if flags.directories == 1 {
+            let dev = info[9]
+            let ino = info[10]
             for previous in ancestors {
-                if previous.dev == info.dev && previous.ino == info.ino {
+                if previous.dev == dev && previous.ino == ino {
                     if !flags.silent {
                         out.before_message(mut writer)
                         eprint("{opts.program()}: {path}: warning: recursive directory loop")
@@ -177,7 +185,7 @@ fn visit(
                 return
             }
             var stack = copy ancestors
-            (mut stack).push(Identity { dev: info.dev, ino: info.ino })
+            (mut stack).push(Identity { dev: dev, ino: ino })
             var o = copy flags
             if o.filename_auto { o.filename = 1 }
             for entry in entries {
@@ -226,7 +234,7 @@ fn visit(
             }
             return
         }
-    } else if info.kind != 0 &&
+    } else if kind != 0 &&
         (flags.devices == 1 || flags.devices < 0 && !root && !flags.dereference) {
         return
     }
@@ -260,23 +268,72 @@ pub fn run(o: opts.Options, re: matcher.Matcher) -> int {
         ino: if out_reg then out_info[10] else 0,
     }
     let need_name = o.filters.len > 0 || o.exclude_dirs.len > 0
+    let fast_root_file = !need_name && o.directories == 0
+    if fast_root_file && o.files.len > 1 && o.count && !o.quiet && o.listing == 0 {
+        var fi = 0
+        while fi < o.files.len && !writer.failed {
+            var bend = fi + 32
+            if bend > o.files.len { bend = o.files.len }
+            region batch {
+                while fi < bend && !writer.failed {
+                    let path = o.files[fi]
+                    fi += 1
+                    if path != "-" && fs_is_file(path) {
+                        scan(
+                            o,
+                            re,
+                            plan,
+                            out_id,
+                            mut ws,
+                            mut line_spans,
+                            path,
+                            mut state,
+                            mut writer,
+                        )
+                    } else {
+                        visit(
+                            o,
+                            re,
+                            plan,
+                            out_id,
+                            mut ws,
+                            mut line_spans,
+                            path,
+                            "",
+                            true,
+                            ancestors,
+                            mut state,
+                            mut writer,
+                        )
+                    }
+                }
+            }
+        }
+        if out.finish(mut writer) || state.error { return 2 }
+        if state.matched { return 0 }
+        return 1
+    }
     for path in o.files {
         region operand {
-            let basename = if need_name then (fs.file_name(path) else path) else ""
-            visit(
-                o,
-                re,
-                plan,
-                out_id,
-                mut ws,
-                mut line_spans,
-                path,
-                basename,
-                true,
-                ancestors,
-                mut state,
-                mut writer,
-            )
+            if fast_root_file && path != "-" && fs_is_file(path) {
+                scan(o, re, plan, out_id, mut ws, mut line_spans, path, mut state, mut writer)
+            } else {
+                let basename = if need_name then (fs.file_name(path) else path) else ""
+                visit(
+                    o,
+                    re,
+                    plan,
+                    out_id,
+                    mut ws,
+                    mut line_spans,
+                    path,
+                    basename,
+                    true,
+                    ancestors,
+                    mut state,
+                    mut writer,
+                )
+            }
         }
         // A failed write of output ends the run. A -q match succeeds at once,
         // even after an error, and has written nothing to flush.
