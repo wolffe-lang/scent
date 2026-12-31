@@ -2,6 +2,7 @@
 
 // Clean-room: GNU 3.12 manual and black-box directory/identity probes.
 use std.fs
+use bytefind
 use glob
 use matcher
 use opts
@@ -16,6 +17,12 @@ struct State {
 
 struct Identity { dev: int, ino: int }
 
+struct OutId {
+    regular: bool,
+    dev: int,
+    ino: int,
+}
+
 fn input(path: str) -> int ! {not_found, denied, io} {
     if path == "-" { return 0 }
     fs_open(path)?
@@ -25,7 +32,9 @@ fn scan(
     o: opts.Options,
     re: matcher.Matcher,
     plan: reader.ScanPlan,
+    out_id: OutId,
     mut ws: matcher.Workspace,
+    mut line_spans: bytefind.LineSpans,
     path: str,
     mut state: State,
     mut writer: out.Output,
@@ -40,23 +49,10 @@ fn scan(
         state.error = true
         return
     }
-    let info = fs_fstat(fd) else [2, 0, 0]
-    if o.limit == 0 && info[0] != 1 {
-        if o.count && o.listing == 0 && !o.quiet { out.count(mut writer, o, name, 0) }
-        if o.listing == 2 && !o.quiet { out.filename(mut writer, o, name) }
-        if writer.failed { state.error = true }
-        if fd != 0 { fs_close(fd) else |_| {} }
-        return
-    }
-    if !o.quiet && !o.count && o.listing == 0 {
-        let input_info = fs_fstat_record(fd) else List[int]()
-        let output_info = fs_fstat_record(1) else List[int]()
-        if input_info.len > 10 &&
-            output_info.len > 10 &&
-            input_info[0] == 0 &&
-            output_info[0] == 0 &&
-            input_info[9] == output_info[9] &&
-            input_info[10] == output_info[10] {
+    var info = [2, 0, 0]
+    if out_id.regular {
+        let rec = fs_fstat_record(fd) else List[int]()
+        if rec.len > 10 && rec[0] == 0 && rec[9] == out_id.dev && rec[10] == out_id.ino {
             if !o.silent {
                 out.before_message(mut writer)
                 eprint("{opts.program()}: {name}: input file is also the output")
@@ -65,12 +61,23 @@ fn scan(
             if fd != 0 { fs_close(fd) else |_| {} }
             return
         }
+        if rec.len >= 2 { info = rec }
+    } else {
+        info = fs_fstat(fd) else [2, 0, 0]
+    }
+    if o.limit == 0 && info[0] != 1 {
+        if o.count && o.listing == 0 && !o.quiet { out.count(mut writer, o, name, 0) }
+        if o.listing == 2 && !o.quiet { out.filename(mut writer, o, name) }
+        if writer.failed { state.error = true }
+        if fd != 0 { fs_close(fd) else |_| {} }
+        return
     }
     let result = reader.scan(
         o,
         re,
         plan,
         mut ws,
+        mut line_spans,
         fd,
         name,
         path == "-",
@@ -108,7 +115,9 @@ fn visit(
     flags: opts.Options,
     re: matcher.Matcher,
     plan: reader.ScanPlan,
+    out_id: OutId,
     mut ws: matcher.Workspace,
+    mut line_spans: bytefind.LineSpans,
     path: str,
     basename: str,
     root: bool,
@@ -117,7 +126,10 @@ fn visit(
     mut writer: out.Output,
 ) {
     if flags.quiet && state.matched { return }
-    if path == "-" && root { scan(flags, re, plan, mut ws, path, mut state, mut writer); return }
+    if path == "-" && root {
+        scan(flags, re, plan, out_id, mut ws, mut line_spans, path, mut state, mut writer)
+        return
+    }
     let link = fs.lstat(path) else |_| {
         if excluded(flags, path, basename, root, false) { return }
         if !flags.silent {
@@ -177,7 +189,38 @@ fn visit(
                         continue
                     }
                     let child = if flags.implicit_tree && root then name else fs.join(path, name)
-                    visit(o, re, plan, mut ws, child, name, false, stack, mut state, mut writer)
+                    if entry.kind == 0 {
+                        if !excluded(o, child, name, false, false) {
+                            scan(
+                                o,
+                                re,
+                                plan,
+                                out_id,
+                                mut ws,
+                                mut line_spans,
+                                child,
+                                mut state,
+                                mut writer,
+                            )
+                        }
+                    } else if entry.kind == 3 && !o.dereference {
+                        // Symlink encountered during recursive walk without -R: skip without lstat.
+                    } else {
+                        visit(
+                            o,
+                            re,
+                            plan,
+                            out_id,
+                            mut ws,
+                            mut line_spans,
+                            child,
+                            name,
+                            false,
+                            stack,
+                            mut state,
+                            mut writer,
+                        )
+                    }
                 }
                 if flags.quiet && state.matched || writer.failed { return }
             }
@@ -187,7 +230,7 @@ fn visit(
         (flags.devices == 1 || flags.devices < 0 && !root && !flags.dereference) {
         return
     }
-    scan(flags, re, plan, mut ws, path, mut state, mut writer)
+    scan(flags, re, plan, out_id, mut ws, mut line_spans, path, mut state, mut writer)
 }
 
 /// Stream depth-first over raw directory entries, retaining ancestor
@@ -201,13 +244,39 @@ pub fn run(o: opts.Options, re: matcher.Matcher) -> int {
     // a terminal or --line-buffered sends every line at once.
     var writer = out.create()
     writer.lines = o.line_buffered || (os_isatty(1) else false)
-    // One matcher workspace and scan plan too: computed once per run, not per file.
+    // One matcher workspace, scan plan, stdout identity, and span buffer per run.
     var ws = matcher.workspace_new(re)
     let plan = reader.plan_new(o, re)
+    var line_spans = bytefind.line_spans_new()
+    let out_info = if !o.quiet && !o.count && o.listing == 0 {
+        fs_fstat_record(1) else List[int]()
+    } else {
+        List[int]()
+    }
+    let out_reg = out_info.len > 10 && out_info[0] == 0
+    let out_id = OutId {
+        regular: out_reg,
+        dev: if out_reg then out_info[9] else 0,
+        ino: if out_reg then out_info[10] else 0,
+    }
+    let need_name = o.filters.len > 0 || o.exclude_dirs.len > 0
     for path in o.files {
         region operand {
-            let basename = fs.file_name(path) else path
-            visit(o, re, plan, mut ws, path, basename, true, ancestors, mut state, mut writer)
+            let basename = if need_name then (fs.file_name(path) else path) else ""
+            visit(
+                o,
+                re,
+                plan,
+                out_id,
+                mut ws,
+                mut line_spans,
+                path,
+                basename,
+                true,
+                ancestors,
+                mut state,
+                mut writer,
+            )
         }
         // A failed write of output ends the run. A -q match succeeds at once,
         // even after an error, and has written nothing to flush.

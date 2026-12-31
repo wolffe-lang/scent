@@ -504,6 +504,7 @@ pub fn scan(
     re: matcher.Matcher,
     plan: ScanPlan,
     mut ws: matcher.Workspace,
+    mut line_spans: bytefind.LineSpans,
     fd: int,
     name: str,
     stdin: bool,
@@ -569,7 +570,6 @@ pub fn scan(
     region storage {
         var carry = List[byte]()
         var history = History { rows: List[Record](), next: 0 }
-        var line_spans = bytefind.line_spans_new()
         while !st.stop {
             st = copy region chunk {
                 var current = copy st
@@ -799,26 +799,24 @@ pub fn scan(
                                     !flags.quiet &&
                                     flags.listing == 0 &&
                                     flags.limit - current.matches > last - lo + 1 {
-                                    in storage {
-                                        if plan.multi.active {
-                                            bytefind.collect_multi_lines_3way(
-                                                buf,
-                                                lo,
-                                                last,
-                                                term,
-                                                plan.multi,
-                                                mut line_spans,
-                                            )
-                                        } else {
-                                            bytefind.collect_lines_3way(
-                                                buf,
-                                                lo,
-                                                last,
-                                                term,
-                                                plan.lit,
-                                                mut line_spans,
-                                            )
-                                        }
+                                    if plan.multi.active {
+                                        bytefind.collect_multi_lines_3way(
+                                            buf,
+                                            lo,
+                                            last,
+                                            term,
+                                            plan.multi,
+                                            mut line_spans,
+                                        )
+                                    } else {
+                                        bytefind.collect_lines_3way(
+                                            buf,
+                                            lo,
+                                            last,
+                                            term,
+                                            plan.lit,
+                                            mut line_spans,
+                                        )
                                     }
                                     if line_spans.used {
                                         if !ascii_checked &&
