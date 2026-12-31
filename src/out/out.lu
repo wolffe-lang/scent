@@ -9,6 +9,13 @@ use matcher
 /// file or a pipe; the remainder leaves at the end of the run or before a message.
 const BLOCK: int = 4096
 
+/// Reusable scratch and incremental cache for formatting decimal numbers without allocation.
+struct Dec {
+    buf: List[byte],
+    n: int,
+    len: int,
+}
+
 /// The run's stdout staging and its write-failure state.
 pub struct Output {
     buf: List[byte],
@@ -20,6 +27,8 @@ pub struct Output {
     lines: bool,
     /// A flush before a message failed (silently): reported when the run ends.
     held: bool,
+    /// Reusable decimal formatting cache.
+    d: Dec,
 }
 
 /// Allocate the run's one stdout buffer.
@@ -28,7 +37,12 @@ pub fn create() -> Output {
     for i in 0..BLOCK {
         (mut b).push(0 as byte)
     }
-    Output { buf: b, used: 0, failed: false, any_group: false, lines: false, held: false }
+    var db = List[byte]()
+    for i in 0..24 {
+        (mut db).push(0 as byte)
+    }
+    let d = Dec { buf: db, n: -2, len: 0 }
+    Output { buf: b, used: 0, failed: false, any_group: false, lines: false, held: false, d: d }
 }
 
 fn reason(code: int) -> str {
@@ -80,6 +94,62 @@ pub fn text(mut o: Output, s: str) {
     for b in s.bytes() { byte_put(mut o, b) }
 }
 
+fn copy_bytes(mut dst: List[byte], d0: int, src: List[byte], s0: int, n: int) {
+    if d0 < 0 || s0 < 0 || n <= 0 || d0 + n > dst.len || s0 + n > src.len { return }
+    if dst.len == 4096 {
+        if src.len >= 65536 && s0 + n <= 65536 {
+            var d = d0
+            var s = s0
+            var rem = n
+            while rem > 0 {
+                let di = d & 4095
+                let si = s & 65535
+                dst[di] = src[si]
+                d = di + 1
+                s = si + 1
+                rem -= 1
+            }
+            return
+        }
+        if src.len >= 98304 && s0 >= 65536 && s0 + n <= 98304 {
+            var d = d0
+            var s = s0 - 65536
+            var rem = n
+            while rem > 0 {
+                let di = d & 4095
+                let si = s & 32767
+                dst[di] = src[65536 | si]
+                d = di + 1
+                s = si + 1
+                rem -= 1
+            }
+            return
+        }
+        if src.len >= 4096 && s0 + n <= 4096 {
+            var d = d0
+            var s = s0
+            var rem = n
+            while rem > 0 {
+                let di = d & 4095
+                let si = s & 4095
+                dst[di] = src[si]
+                d = di + 1
+                s = si + 1
+                rem -= 1
+            }
+            return
+        }
+    }
+    var d = d0
+    var s = s0
+    let dend = d0 + n
+    while d < dend {
+        dst[d] = src[s]
+        d += 1
+        s += 1
+    }
+}
+
 /// Append an arbitrary byte window without decoding: a run at a time, each up to
 /// the window's end or the block's. In line mode any byte may be a line end that
 /// leaves at once, so there they still go one by one.
@@ -89,40 +159,104 @@ pub fn window(mut o: Output, b: List[byte], lo: int, hi: int) {
         while at < hi { byte_put(mut o, b[at]); at += 1 }
         return
     }
+    if o.failed || at >= hi { return }
+    let len = hi - at
+    if len < BLOCK - o.used {
+        copy_bytes(mut o.buf, o.used, b, at, len)
+        o.used += len
+        return
+    }
     while at < hi && !o.failed {
         // The block is never full here: it is written as soon as it fills.
         let used = o.used
         let run = if hi - at < BLOCK - used then hi - at else BLOCK - used
-        var i = 0
-        while i < run {
-            o.buf[used + i] = b[at + i]
-            i += 1
-        }
+        copy_bytes(mut o.buf, used, b, at, run)
         o.used = used + run
         at += run
         if o.used == BLOCK { flush(mut o) }
     }
 }
 
+/// Format a non-negative integer directly into the output buffer via byte_put.
+pub fn decimal_put(mut o: Output, n: int, width: int) {
+    decimal(mut o, n, width)
+}
+
+fn dec_set(mut d: Dec, n: int) {
+    if n == d.n + 1 && d.len > 0 {
+        d.n = n
+        var i = 0
+        while i < d.len {
+            if d.buf[i] != 57 as byte {
+                d.buf[i] = (d.buf[i] as int + 1) as byte
+                return
+            }
+            d.buf[i] = 48 as byte
+            i += 1
+        }
+        d.buf[i] = 49 as byte
+        d.len = i + 1
+        return
+    }
+    if n == d.n && d.len > 0 { return }
+    var len = 0
+    if n == 0 {
+        d.buf[0] = 48 as byte
+        len = 1
+    } else {
+        var v = n
+        while v > 0 {
+            let q = v / 10
+            d.buf[len] = (48 + (v - q * 10)) as byte
+            v = q
+            len += 1
+        }
+    }
+    d.n = n
+    d.len = len
+}
+
 fn decimal(mut o: Output, n: int, width: int) {
-    let s = "{n}"
-    var pad = width - s.len
+    if n < 0 {
+        let s = "{n}"
+        var pad = width - s.len
+        while pad > 0 { byte_put(mut o, 32 as byte); pad -= 1 }
+        text(mut o, s)
+        return
+    }
+    dec_set(mut o.d, n)
+    var pad = width - o.d.len
     while pad > 0 { byte_put(mut o, 32 as byte); pad -= 1 }
-    text(mut o, s)
+    var k = o.d.len
+    while k > 0 {
+        k -= 1
+        byte_put(mut o, o.d.buf[k])
+    }
 }
 
 fn start(mut o: Output, flags: opts.Options, cap: str) {
     if !flags.colors.enabled || cap == "" { return }
     byte_put(mut o, 27 as byte)
-    text(mut o, "[{cap}m")
-    if !flags.colors.no_erase { byte_put(mut o, 27 as byte); text(mut o, "[K") }
+    byte_put(mut o, 91 as byte)
+    text(mut o, cap)
+    byte_put(mut o, 109 as byte)
+    if !flags.colors.no_erase {
+        byte_put(mut o, 27 as byte)
+        byte_put(mut o, 91 as byte)
+        byte_put(mut o, 75 as byte)
+    }
 }
 
 fn end(mut o: Output, flags: opts.Options, cap: str) {
     if !flags.colors.enabled || cap == "" { return }
     byte_put(mut o, 27 as byte)
-    text(mut o, "[m")
-    if !flags.colors.no_erase { byte_put(mut o, 27 as byte); text(mut o, "[K") }
+    byte_put(mut o, 91 as byte)
+    byte_put(mut o, 109 as byte)
+    if !flags.colors.no_erase {
+        byte_put(mut o, 27 as byte)
+        byte_put(mut o, 91 as byte)
+        byte_put(mut o, 75 as byte)
+    }
 }
 
 fn field(mut o: Output, flags: opts.Options, value: str, cap: str) {
@@ -150,11 +284,26 @@ pub fn prefix(
     width: int,
 ) {
     let sep = if selected then 58 as byte else 45 as byte
+    let pad = if flags.tab then width else 0
+    if !flags.colors.enabled {
+        if flags.filename == 1 {
+            text(mut o, name)
+            byte_put(mut o, if flags.null_name then 0 as byte else sep)
+        }
+        if flags.number {
+            decimal(mut o, number, pad)
+            byte_put(mut o, sep)
+        }
+        if flags.offset {
+            decimal(mut o, offset, pad)
+            byte_put(mut o, sep)
+        }
+        return
+    }
     if flags.filename == 1 {
         field(mut o, flags, name, flags.colors.filename)
         separator(mut o, flags, if flags.null_name then 0 as byte else sep)
     }
-    let pad = if flags.tab then width else 0
     if flags.number {
         start(mut o, flags, flags.colors.line)
         decimal(mut o, number, pad)
@@ -184,6 +333,16 @@ pub fn line(
     selected: bool,
     width: int,
 ) {
+    if !flags.colors.enabled {
+        if flags.filename == 1 || flags.number || flags.offset {
+            prefix(mut o, flags, name, number, offset, selected, width)
+            if hi > lo && flags.tab { byte_put(mut o, 9 as byte) }
+        }
+        window(mut o, b, lo, hi)
+        byte_put(mut o, if flags.zero then 0 as byte else 10 as byte)
+        if flags.line_buffered { flush(mut o) }
+        return
+    }
     prefix(mut o, flags, name, number, offset, selected, width)
     if hi > lo && flags.tab && (flags.filename == 1 || flags.number || flags.offset) {
         byte_put(mut o, 9 as byte)
@@ -196,12 +355,16 @@ pub fn line(
         start(mut o, flags, base)
         active = base != ""
     }
-    if flags.colors.enabled && flags.only {
+    if flags.only {
         start(mut o, flags, hit)
         window(mut o, b, lo, hi)
         end(mut o, flags, hit)
         active = false
-    } else if flags.colors.enabled && hit != "" && matcher.line_matches(re, mut ws, b, lo, hi) {
+    } else if hit != "" &&
+        (
+            selected && !flags.invert && matcher.stateless_span(re, flags.word, flags.whole) ||
+                matcher.line_matches(re, mut ws, b, lo, hi)
+        ) {
         var from = lo
         while from < hi {
             let span = matcher.next_span(re, mut ws, b, lo, hi, from) else |_| { break }
@@ -236,10 +399,16 @@ pub fn filename(mut o: Output, flags: opts.Options, name: str) {
 /// Emit a per-file count; -z does not change its newline.
 pub fn count(mut o: Output, flags: opts.Options, name: str, n: int) {
     if flags.filename == 1 {
-        field(mut o, flags, name, flags.colors.filename)
-        separator(mut o, flags, if flags.null_name then 0 as byte else 58 as byte)
+        if !flags.colors.enabled {
+            text(mut o, name)
+            byte_put(mut o, if flags.null_name then 0 as byte else 58 as byte)
+        } else {
+            field(mut o, flags, name, flags.colors.filename)
+            separator(mut o, flags, if flags.null_name then 0 as byte else 58 as byte)
+        }
     }
-    text(mut o, "{n}\n")
+    decimal(mut o, n, 0)
+    byte_put(mut o, 10 as byte)
 }
 
 /// Start a disjoint context group with the configured separator.

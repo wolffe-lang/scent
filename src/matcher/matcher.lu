@@ -220,6 +220,21 @@ pub fn exact_span(compiled: Matcher, word: bool, whole: bool, needle: List[byte]
         !r.verify[0]
 }
 
+/// Fast check for out.line: true when next_span needs no prior line_matches cache.
+pub fn stateless_span(compiled: Matcher, word: bool, whole: bool) -> bool {
+    if compiled.syntax == "F" {
+        return compiled.literal.patterns.len == 1 && compiled.literal.patterns[0].bytes.len > 0
+    }
+    let r = compiled.regular
+    r.starts.len == 1 &&
+        !r.backrefs[0] &&
+        r.span_filters.len == 1 &&
+        r.span_filters[0].exact &&
+        filter_is_byte_mode(r, r.span_filters[0].units) &&
+        !r.verify[0] &&
+        (!word || whole || !r.options.utf8)
+}
+
 /// Whether the regex prefilter checks the exact same literal the chunk search already found.
 pub fn skip_prefilter(compiled: Matcher, needle: List[byte]) -> bool {
     if needle.len == 0 || compiled.syntax == "F" || compiled.syntax == "U" { return false }

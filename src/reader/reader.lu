@@ -74,6 +74,7 @@ fn spans(
     buf: List[byte],
     lo: int,
     hi: int,
+    buf_ascii: bool,
     name: str,
     n: int,
     off: int,
@@ -88,7 +89,7 @@ fn spans(
     while from <= hi {
         let span = matcher.next_span(re, mut ws, buf, lo, hi, from) else |_| { break }
         if span.hi > span.lo {
-            if withhold(flags, buf, span.lo, span.hi, mut st) { return false }
+            if withhold(flags, buf, span.lo, span.hi, buf_ascii, mut st) { return false }
             out.line(
                 mut writer,
                 flags,
@@ -115,8 +116,17 @@ fn spans(
 /// locale. Only it is left out: it ends the trailing context still owed and does
 /// not join the lines around it into one group, but the file goes on. One
 /// message follows the file's lines.
-fn withhold(flags: opts.Options, buf: List[byte], lo: int, hi: int, mut st: State) -> bool {
-    if !flags.utf8 || flags.binary == 1 || !utf8.locale_invalid(buf, lo, hi) { return false }
+fn withhold(
+    flags: opts.Options,
+    buf: List[byte],
+    lo: int,
+    hi: int,
+    buf_ascii: bool,
+    mut st: State,
+) -> bool {
+    if buf_ascii || !flags.utf8 || flags.binary == 1 || !utf8.locale_invalid(buf, lo, hi) {
+        return false
+    }
     st.withheld = true
     st.trailing = 0
     true
@@ -129,6 +139,7 @@ fn emit(
     buf: List[byte],
     lo: int,
     hi: int,
+    buf_ascii: bool,
     chosen: bool,
     name: str,
     width: int,
@@ -172,7 +183,7 @@ fn emit(
             while at < h.rows.len {
                 let idx = if h.rows.len == flags.before then (h.next + at) % h.rows.len else at
                 if h.rows[idx].number > st.last {
-                    if !withhold(flags, h.rows[idx].bytes, 0, h.rows[idx].used, mut st) {
+                    if !withhold(flags, h.rows[idx].bytes, 0, h.rows[idx].used, false, mut st) {
                         out.line(
                             mut writer,
                             flags,
@@ -192,7 +203,7 @@ fn emit(
                 }
                 at += 1
             }
-            if withhold(flags, buf, lo, hi, mut st) { return }
+            if withhold(flags, buf, lo, hi, buf_ascii, mut st) { return }
             out.line(mut writer, flags, re, mut ws, name, buf, lo, hi, st.number, off, true, width)
         } else if flags.invert {
             var at: int = 0
@@ -206,6 +217,7 @@ fn emit(
                         h.rows[idx].bytes,
                         0,
                         h.rows[idx].used,
+                        false,
                         name,
                         h.rows[idx].number,
                         h.rows[idx].offset,
@@ -223,7 +235,7 @@ fn emit(
             while from <= hi {
                 let span = matcher.next_span(re, mut ws, buf, lo, hi, from) else |_| { break }
                 if span.hi > span.lo {
-                    if withhold(flags, buf, span.lo, span.hi, mut st) {
+                    if withhold(flags, buf, span.lo, span.hi, buf_ascii, mut st) {
                         // -o prints no context, but which lines count as passed still
                         // decides the next separator. As recorded from GNU 3.12: with
                         // leading context, every line before this one; then the trailing
@@ -260,7 +272,7 @@ fn emit(
     } else if st.trailing > 0 {
         st.trailing -= 1
         if !flags.only {
-            if withhold(flags, buf, lo, hi, mut st) { return }
+            if withhold(flags, buf, lo, hi, buf_ascii, mut st) { return }
             out.line(mut writer, flags, re, mut ws, name, buf, lo, hi, st.number, off, false, width)
         } else if flags.invert {
             let n = st.number
@@ -271,6 +283,7 @@ fn emit(
                 buf,
                 lo,
                 hi,
+                buf_ascii,
                 name,
                 n,
                 off,
@@ -304,6 +317,7 @@ fn trail(
     buf: List[byte],
     from: int,
     to: int,
+    buf_ascii: bool,
     term: byte,
     name: str,
     width: int,
@@ -314,7 +328,7 @@ fn trail(
     var at = from
     while at < to && st.trailing > 0 && !st.stop {
         let end = bytefind.find(buf, at, term)
-        emit(flags, re, mut ws, buf, at, end, false, name, width, h, mut st, mut writer)
+        emit(flags, re, mut ws, buf, at, end, buf_ascii, false, name, width, h, mut st, mut writer)
         st.offset += end - at + 1
         at = end + 1
         if st.matches >= flags.limit && st.trailing == 0 || writer.failed { st.stop = true }
@@ -323,7 +337,8 @@ fn trail(
 }
 
 /// Save the last lines before `to`, as many as leading context asks for but none
-/// from before `from`. `number` and `offset` are those of the line at `to`.
+/// from before `from` or already printed (`<= last_printed`). `number` and `offset`
+/// are those of the line at `to`.
 fn keep(
     mut h: History,
     flags: opts.Options,
@@ -333,6 +348,7 @@ fn keep(
     term: byte,
     number: int,
     offset: int,
+    last_printed: int,
 ) {
     var lo = to
     var n = number
@@ -343,7 +359,7 @@ fn keep(
     }
     while lo < to {
         let end = bytefind.find(buf, lo, term)
-        save(mut h, flags, buf, lo, end, n, offset - (to - lo))
+        if n > last_printed { save(mut h, flags, buf, lo, end, n, offset - (to - lo)) }
         lo = end + 1
         n += 1
     }
@@ -503,6 +519,7 @@ pub fn scan(
     region storage {
         var carry = List[byte]()
         var history = History { rows: List[Record](), next: 0 }
+        var line_spans = bytefind.line_spans_new()
         while !st.stop {
             st = copy region chunk {
                 var current = copy st
@@ -527,6 +544,12 @@ pub fn scan(
                 if !flags.zero && flags.binary != 1 {
                     if bytefind.find(buf, 0, 0 as byte) < buf.len { current.binary = true }
                 }
+                let chunk_ascii = flags.utf8 &&
+                    flags.binary != 1 &&
+                    !flags.count &&
+                    !flags.quiet &&
+                    flags.listing == 0 &&
+                    bytefind.all_ascii(buf)
                 if current.binary && flags.binary == 2 {
                     current.matches = 0
                     current.stop = true
@@ -603,6 +626,321 @@ pub fn scan(
                                     lo = last + 1
                                     at = last + 1
                                     continue
+                                }
+                                if plan.exact_mode == 1 &&
+                                    !flags.only &&
+                                    !flags.colors.enabled &&
+                                    !flags.tab &&
+                                    !flags.offset &&
+                                    !flags.count &&
+                                    !flags.quiet &&
+                                    flags.listing == 0 &&
+                                    flags.limit - current.matches > last - lo + 1 {
+                                    in storage {
+                                        bytefind.collect_lines_3way(
+                                            buf,
+                                            lo,
+                                            last,
+                                            term,
+                                            plan.lit,
+                                            mut line_spans,
+                                        )
+                                    }
+                                    if line_spans.used {
+                                        let first = current.number - lines_before
+                                        var pos = lo
+                                        var part = 0
+                                        while part < 3 && !current.stop {
+                                            let count = if part == 0 {
+                                                line_spans.n0
+                                            } else if part == 1 {
+                                                line_spans.n1
+                                            } else {
+                                                line_spans.n2
+                                            }
+                                            var si = 0
+                                            while si < count && !current.stop {
+                                                let packed = if part == 0 {
+                                                    line_spans.s0[si]
+                                                } else if part == 1 {
+                                                    line_spans.s1[si]
+                                                } else {
+                                                    line_spans.s2[si]
+                                                }
+                                                let start = packed >> 20
+                                                let end = packed & 1048575
+                                                si += 1
+                                                if tracked {
+                                                    if start == pos &&
+                                                        history.rows.len == 0 &&
+                                                        flags.filename != 1 &&
+                                                        !flags.line_buffered &&
+                                                        (
+                                                            chunk_ascii ||
+                                                                !flags.utf8 ||
+                                                                flags.binary == 1
+                                                        ) &&
+                                                        (
+                                                            current.last > 0 &&
+                                                                current.last == current.number ||
+                                                                !flags.context &&
+                                                                    flags.before == 0 &&
+                                                                    flags.after == 0
+                                                        ) {
+                                                        current.number += 1
+                                                        current.matches += 1
+                                                        current.chosen = current.number
+                                                        if flags.number {
+                                                            out.decimal_put(
+                                                                mut writer,
+                                                                current.number,
+                                                                0,
+                                                            )
+                                                            out.byte_put(mut writer, 58 as byte)
+                                                        }
+                                                        out.window(mut writer, buf, start, end)
+                                                        out.byte_put(mut writer, term)
+                                                        current.last = current.number
+                                                        current.trailing = flags.after
+                                                        current.offset += end - start + 1
+                                                        pos = end + 1
+                                                        if writer.failed {
+                                                            error = true
+                                                            current.stop = true
+                                                        }
+                                                        continue
+                                                    }
+                                                    var from = pos
+                                                    if start > pos && current.trailing > 0 {
+                                                        from = trail(
+                                                            flags,
+                                                            re,
+                                                            mut ws,
+                                                            buf,
+                                                            pos,
+                                                            start,
+                                                            chunk_ascii,
+                                                            term,
+                                                            name,
+                                                            width,
+                                                            history,
+                                                            mut current,
+                                                            mut writer,
+                                                        )
+                                                        if current.stop { break }
+                                                    }
+                                                    if plan.need_number && start > from {
+                                                        var q = from
+                                                        while q < start {
+                                                            q = bytefind.find(buf, q, term) + 1
+                                                            current.number += 1
+                                                        }
+                                                    }
+                                                    current.offset += start - from
+                                                    let keep_from = if current.withheld {
+                                                        pos
+                                                    } else {
+                                                        from
+                                                    }
+                                                    if keep_history && start > keep_from {
+                                                        in storage {
+                                                            keep(
+                                                                mut history,
+                                                                flags,
+                                                                buf,
+                                                                keep_from,
+                                                                start,
+                                                                term,
+                                                                current.number + 1,
+                                                                current.offset,
+                                                                current.last,
+                                                            )
+                                                        }
+                                                    }
+                                                    if !keep_history || history.rows.len == 0 {
+                                                        current.number += 1
+                                                        current.matches += 1
+                                                        current.chosen = current.number
+                                                        let first_ctx = if current.number >
+                                                            flags.before {
+                                                            current.number - flags.before
+                                                        } else {
+                                                            1
+                                                        }
+                                                        let head = current.last == 0 &&
+                                                            current.withheld &&
+                                                            flags.after > 0 &&
+                                                            first_ctx == 1
+                                                        if !head &&
+                                                            (
+                                                                current.last == 0 ||
+                                                                    first_ctx > current.last + 1
+                                                            ) {
+                                                            out.group(mut writer, flags)
+                                                        }
+                                                        if chunk_ascii ||
+                                                            !withhold(
+                                                                flags,
+                                                                buf,
+                                                                start,
+                                                                end,
+                                                                false,
+                                                                mut current,
+                                                            ) {
+                                                            if flags.filename == 1 {
+                                                                out.text(mut writer, name)
+                                                                out.byte_put(
+                                                                    mut writer,
+                                                                    if flags.null_name {
+                                                                        0 as byte
+                                                                    } else {
+                                                                        58 as byte
+                                                                    },
+                                                                )
+                                                            }
+                                                            if flags.number {
+                                                                out.decimal_put(
+                                                                    mut writer,
+                                                                    current.number,
+                                                                    0,
+                                                                )
+                                                                out.byte_put(mut writer, 58 as byte)
+                                                            }
+                                                            out.window(mut writer, buf, start, end)
+                                                            out.byte_put(mut writer, term)
+                                                            if flags.line_buffered {
+                                                                out.flush(mut writer)
+                                                            }
+                                                            current.last = current.number
+                                                            current.trailing = flags.after
+                                                        }
+                                                    } else {
+                                                        emit(
+                                                            flags,
+                                                            re,
+                                                            mut ws,
+                                                            buf,
+                                                            start,
+                                                            end,
+                                                            chunk_ascii,
+                                                            true,
+                                                            name,
+                                                            width,
+                                                            history,
+                                                            mut current,
+                                                            mut writer,
+                                                        )
+                                                    }
+                                                    if keep_history &&
+                                                        current.last < current.number {
+                                                        in storage {
+                                                            save(
+                                                                mut history,
+                                                                flags,
+                                                                buf,
+                                                                start,
+                                                                end,
+                                                                current.number,
+                                                                current.offset,
+                                                            )
+                                                        }
+                                                    }
+                                                    current.offset += end - start + 1
+                                                    pos = end + 1
+                                                    if writer.failed {
+                                                        error = true
+                                                        current.stop = true
+                                                    }
+                                                } else {
+                                                    current.matches += 1
+                                                    if flags.context {
+                                                        out.group(mut writer, flags)
+                                                    } else {
+                                                        writer.any_group = true
+                                                    }
+                                                    if chunk_ascii ||
+                                                        !withhold(
+                                                            flags,
+                                                            buf,
+                                                            start,
+                                                            end,
+                                                            false,
+                                                            mut current,
+                                                        ) {
+                                                        if flags.filename == 1 {
+                                                            out.text(mut writer, name)
+                                                            out.byte_put(
+                                                                mut writer,
+                                                                if flags.null_name {
+                                                                    0 as byte
+                                                                } else {
+                                                                    58 as byte
+                                                                },
+                                                            )
+                                                        }
+                                                        out.window(mut writer, buf, start, end)
+                                                        out.byte_put(mut writer, term)
+                                                        if flags.line_buffered {
+                                                            out.flush(mut writer)
+                                                        }
+                                                    }
+                                                    if writer.failed {
+                                                        error = true
+                                                        current.stop = true
+                                                    }
+                                                }
+                                            }
+                                            part += 1
+                                        }
+                                        var from = lo
+                                        if tracked && !current.stop {
+                                            from = trail(
+                                                flags,
+                                                re,
+                                                mut ws,
+                                                buf,
+                                                pos,
+                                                last + 1,
+                                                chunk_ascii,
+                                                term,
+                                                name,
+                                                width,
+                                                history,
+                                                mut current,
+                                                mut writer,
+                                            )
+                                        }
+                                        if !current.stop {
+                                            if plan.need_number {
+                                                current.number = first + bytes_count(buf, term)
+                                            }
+                                            current.offset += last + 1 - from
+                                            let keep_from = if current.withheld {
+                                                pos
+                                            } else {
+                                                from
+                                            }
+                                            if keep_history && last + 1 > keep_from {
+                                                in storage {
+                                                    keep(
+                                                        mut history,
+                                                        flags,
+                                                        buf,
+                                                        keep_from,
+                                                        last + 1,
+                                                        term,
+                                                        current.number + 1,
+                                                        current.offset,
+                                                        current.last,
+                                                    )
+                                                }
+                                            }
+                                            lo = last + 1
+                                            at = last + 1
+                                            continue
+                                        }
+                                        break
+                                    }
                                 }
                                 var pos = lo
                                 var cur = bytefind.cursor_new()
@@ -698,6 +1036,7 @@ pub fn scan(
                                             buf,
                                             pos,
                                             start,
+                                            chunk_ascii,
                                             term,
                                             name,
                                             width,
@@ -714,17 +1053,19 @@ pub fn scan(
                                             }
                                         }
                                         current.offset += start - from
-                                        if keep_history && start > pos {
+                                        let keep_from = if current.withheld then pos else from
+                                        if keep_history && start > keep_from {
                                             in storage {
                                                 keep(
                                                     mut history,
                                                     flags,
                                                     buf,
-                                                    pos,
+                                                    keep_from,
                                                     start,
                                                     term,
                                                     current.number + 1,
                                                     current.offset,
+                                                    current.last,
                                                 )
                                             }
                                         }
@@ -755,6 +1096,7 @@ pub fn scan(
                                             buf,
                                             start,
                                             end,
+                                            chunk_ascii,
                                             found,
                                             name,
                                             width,
@@ -762,7 +1104,7 @@ pub fn scan(
                                             mut current,
                                             mut writer,
                                         )
-                                        if keep_history {
+                                        if keep_history && current.last < current.number {
                                             in storage {
                                                 save(
                                                     mut history,
@@ -809,7 +1151,14 @@ pub fn scan(
                                                 current.stop = true
                                             } else if !flags.count {
                                                 out.group(mut writer, flags)
-                                                if !withhold(flags, buf, start, end, mut current) {
+                                                if !withhold(
+                                                    flags,
+                                                    buf,
+                                                    start,
+                                                    end,
+                                                    chunk_ascii,
+                                                    mut current,
+                                                ) {
                                                     out.line(
                                                         mut writer,
                                                         flags,
@@ -859,6 +1208,7 @@ pub fn scan(
                                         buf,
                                         pos,
                                         last + 1,
+                                        chunk_ascii,
                                         term,
                                         name,
                                         width,
@@ -872,17 +1222,19 @@ pub fn scan(
                                         current.number = first + bytes_count(buf, term)
                                     }
                                     current.offset += last + 1 - from
-                                    if keep_history {
+                                    let keep_from = if current.withheld then pos else from
+                                    if keep_history && last + 1 > keep_from {
                                         in storage {
                                             keep(
                                                 mut history,
                                                 flags,
                                                 buf,
-                                                pos,
+                                                keep_from,
                                                 last + 1,
                                                 term,
                                                 current.number + 1,
                                                 current.offset,
+                                                current.last,
                                             )
                                         }
                                     }
@@ -912,6 +1264,7 @@ pub fn scan(
                                     carry,
                                     0,
                                     used,
+                                    false,
                                     chosen,
                                     name,
                                     width,
@@ -919,7 +1272,7 @@ pub fn scan(
                                     mut current,
                                     mut writer,
                                 )
-                                if keep_history {
+                                if keep_history && current.last < current.number {
                                     in storage {
                                         save(
                                             mut history,
@@ -944,6 +1297,7 @@ pub fn scan(
                                     buf,
                                     lo,
                                     at,
+                                    chunk_ascii,
                                     chosen,
                                     name,
                                     width,
@@ -951,7 +1305,7 @@ pub fn scan(
                                     mut current,
                                     mut writer,
                                 )
-                                if keep_history {
+                                if keep_history && current.last < current.number {
                                     in storage {
                                         save(
                                             mut history,
@@ -988,6 +1342,7 @@ pub fn scan(
                             carry,
                             0,
                             used,
+                            false,
                             hit != flags.invert,
                             name,
                             width,

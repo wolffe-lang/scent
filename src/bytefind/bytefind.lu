@@ -15,6 +15,47 @@ pub fn find(buf: List[byte], from: int, needle: byte) -> int {
     bytes_find(buf, needle, from) else buf.len
 }
 
+/// True when every byte in `buf` is ASCII (< 128).
+pub fn all_ascii(buf: List[byte]) -> bool {
+    let n = buf.len
+    var acc = 0
+    var i = 0
+    if n >= 65536 {
+        while i < 65536 {
+            let k = i & 65535
+            acc |= buf[k] as int
+            i = k + 1
+        }
+        if acc >= 128 { return false }
+        if n == 98304 {
+            var j = 0
+            while j < 32768 {
+                let k = j & 32767
+                acc |= buf[65536 | k] as int
+                j = k + 1
+            }
+            return acc < 128
+        }
+    }
+    while i + 8 <= n {
+        let m = buf[i] as int |
+            buf[i + 1] as int |
+            buf[i + 2] as int |
+            buf[i + 3] as int |
+            buf[i + 4] as int |
+            buf[i + 5] as int |
+            buf[i + 6] as int |
+            buf[i + 7] as int
+        if m >= 128 { return false }
+        i += 8
+    }
+    while i < n {
+        if buf[i] >= 128 as byte { return false }
+        i += 1
+    }
+    true
+}
+
 /// Return the next LF/NUL delimiter or the buffer length, without allocation.
 pub fn next_end(buf: List[byte], from: int, term: byte, nul: bool) -> int {
     var at = from
@@ -137,6 +178,36 @@ pub struct ChunkCursor {
 pub struct CountResult {
     matched: int,
     last_end: int,
+}
+
+/// Reusable packed `(start << 20) | end` spans of matching lines across 3 chunk thirds.
+pub struct LineSpans {
+    used: bool,
+    s0: List[int],
+    n0: int,
+    p0: int,
+    s1: List[int],
+    n1: int,
+    p1: int,
+    s2: List[int],
+    n2: int,
+    p2: int,
+}
+
+/// Allocate empty reusable LineSpans storage (allocated once per operand in storage region).
+pub fn line_spans_new() -> LineSpans {
+    LineSpans {
+        used: false,
+        s0: List[int](),
+        n0: 0,
+        p0: 0,
+        s1: List[int](),
+        n1: 0,
+        p1: 0,
+        s2: List[int](),
+        n2: 0,
+        p2: 0,
+    }
 }
 
 /// Initialize an empty cursor for a new read buffer.
@@ -421,7 +492,7 @@ pub fn match_at(buf: List[byte], at: int, plan: LiteralPlan) -> bool {
 fn find_shifts2(buf: List[byte], from: int, hi: int, plan: LiteralPlan) -> int {
     let size = plan.needle.len
     let tail = size - 1
-    if from < 0 || hi > buf.len || plan.shifts2.len < 1024 { return -1 }
+    if from < 0 || hi > buf.len || plan.shifts2.len != 1024 { return -1 }
     var at = from + tail
     let md2 = plan.md2
     while at < hi {
@@ -622,6 +693,7 @@ fn count_shifts2_range(
     mode: int,
     limit_rem: int,
 ) -> CountResult {
+    if plan.shifts2.len != 1024 { return CountResult { matched: 0, last_end: lo } }
     let size = plan.needle.len
     let tail = size - 1
     let md2 = plan.md2
@@ -674,6 +746,7 @@ fn count_shifts2_3way_exact_sub(
     term: byte,
     plan: LiteralPlan,
 ) -> int {
+    if plan.shifts2.len != 1024 { return 0 }
     let size = plan.needle.len
     let tail = size - 1
     let md2 = plan.md2
@@ -1020,6 +1093,205 @@ pub fn count_lines_plan(
         return CountResult { matched: matched + r.matched, last_end: r.last_end }
     }
     CountResult { matched: matched, last_end: last_end }
+}
+
+fn find_line_bounds(buf: List[byte], prev: int, hit: int, hit_end: int, bound: int, term: byte) -> (
+    int,
+    int,
+) {
+    var st = prev
+    var en = bytes_find(buf, term, prev) else bound
+    var hops = 0
+    while en < hit && hops < 4 {
+        st = en + 1
+        en = bytes_find(buf, term, st) else bound
+        hops += 1
+    }
+    if en < hit {
+        st = hit
+        while st > en && buf[st - 1] != term { st -= 1 }
+        en = find_line_end(buf, hit_end, bound, term)
+    }
+    (st, en)
+}
+
+fn put_span(mut out: List[int], used: int, st: int, en: int) -> int {
+    let packed = st << 20 | en
+    if used < out.len {
+        out[used] = packed
+    } else {
+        (mut out).push(packed)
+    }
+    used + 1
+}
+
+fn collect_hit(
+    buf: List[byte],
+    a: int,
+    tail: int,
+    bound: int,
+    term: byte,
+    plan: LiteralPlan,
+    mut ls: LineSpans,
+    part: int,
+) -> int {
+    let s = a - tail
+    if !match_at(buf, s, plan) { return a + plan.md2 }
+    let prev = if part == 0 {
+        ls.p0
+    } else if part == 1 {
+        ls.p1
+    } else {
+        ls.p2
+    }
+    var st = prev
+    var en = bytes_find(buf, term, prev) else bound
+    var hops = 0
+    while en < s && hops < 4 {
+        st = en + 1
+        en = bytes_find(buf, term, st) else bound
+        hops += 1
+    }
+    if en < s {
+        st = s
+        while st > en && buf[st - 1] != term { st -= 1 }
+        en = a + 1
+        if buf[en] != term { en = find_line_end(buf, en, bound, term) }
+    }
+    let packed = st << 20 | en
+    if part == 0 {
+        let u = ls.n0
+        if u < ls.s0.len { ls.s0[u] = packed } else { (mut ls.s0).push(packed) }
+        ls.n0 = u + 1
+        ls.p0 = en + 1
+    } else if part == 1 {
+        let u = ls.n1
+        if u < ls.s1.len { ls.s1[u] = packed } else { (mut ls.s1).push(packed) }
+        ls.n1 = u + 1
+        ls.p1 = en + 1
+    } else {
+        let u = ls.n2
+        if u < ls.s2.len { ls.s2[u] = packed } else { (mut ls.s2).push(packed) }
+        ls.n2 = u + 1
+        ls.p2 = en + 1
+    }
+    en + 1 + tail
+}
+
+fn collect_shifts2_range(
+    buf: List[byte],
+    from: int,
+    prev_in: int,
+    bound: int,
+    term: byte,
+    plan: LiteralPlan,
+    mut out: List[int],
+    used_in: int,
+) -> int {
+    if plan.shifts2.len != 1024 { return used_in }
+    let size = plan.needle.len
+    let tail = size - 1
+    let md2 = plan.md2
+    var at = from + tail
+    var prev = prev_in
+    var used = used_in
+    while at < bound {
+        var k = plan.shifts2[(buf[at - 1] as int & 31) << 5 | buf[at] as int & 31] as int
+        while k != 0 {
+            at += k
+            if at >= bound { return used }
+            k = plan.shifts2[(buf[at - 1] as int & 31) << 5 | buf[at] as int & 31] as int
+        }
+        let s = at - tail
+        if match_at(buf, s, plan) {
+            let (st, en) = find_line_bounds(buf, prev, s, at + 1, bound, term)
+            used = put_span(mut out, used, st, en)
+            prev = en + 1
+            at = prev + tail
+        } else {
+            at += md2
+        }
+    }
+    used
+}
+
+/// Collect all exact-substring matching line spans `(start << 20) | end` in `buf[lo .. last]`
+/// into reusable `ls` using 3-way parallel 2-byte shifts2 when the rare byte is dense.
+/// Sets `ls.used = false` when the rare byte is sparse (caller stays in SIMD bytes_find).
+pub fn collect_lines_3way(
+    buf: List[byte],
+    lo: int,
+    last: int,
+    term: byte,
+    plan: LiteralPlan,
+    mut ls: LineSpans,
+) {
+    ls.used = false
+    ls.n0 = 0
+    ls.n1 = 0
+    ls.n2 = 0
+    let size = plan.needle.len
+    if size < 2 || last - lo < 2048 || last >= 1048576 || plan.shifts2.len != 1024 { return }
+    let density = probe_rare_dense(buf, lo, last, plan)
+    if density < 0 {
+        ls.used = true
+        return
+    }
+    if density == 0 { return }
+    ls.used = true
+    let span = last - lo
+    let q1 = bytes_find(buf, term, lo + span / 3) else last
+    let q2 = bytes_find(buf, term, lo + span / 3 * 2) else last
+    if q1 >= q2 || q2 >= last {
+        ls.n0 = collect_shifts2_range(buf, lo, lo, last, term, plan, mut ls.s0, 0)
+        return
+    }
+    let tail = size - 1
+    var a0 = lo + tail
+    var a1 = q1 + 1 + tail
+    var a2 = q2 + 1 + tail
+    ls.p0 = lo
+    ls.p1 = q1 + 1
+    ls.p2 = q2 + 1
+    while a0 < q1 && a1 < q2 && a2 < last {
+        var k0 = plan.shifts2[(buf[a0 - 1] as int & 31) << 5 | buf[a0] as int & 31] as int
+        var k1 = plan.shifts2[(buf[a1 - 1] as int & 31) << 5 | buf[a1] as int & 31] as int
+        var k2 = plan.shifts2[(buf[a2 - 1] as int & 31) << 5 | buf[a2] as int & 31] as int
+        while k0 != 0 && k1 != 0 && k2 != 0 {
+            a0 += k0
+            a1 += k1
+            a2 += k2
+            if a0 >= q1 || a1 >= q2 || a2 >= last { break }
+            k0 = plan.shifts2[(buf[a0 - 1] as int & 31) << 5 | buf[a0] as int & 31] as int
+            k1 = plan.shifts2[(buf[a1 - 1] as int & 31) << 5 | buf[a1] as int & 31] as int
+            k2 = plan.shifts2[(buf[a2 - 1] as int & 31) << 5 | buf[a2] as int & 31] as int
+        }
+        if a0 >= q1 || a1 >= q2 || a2 >= last { break }
+        a0 = if k0 == 0 {
+            collect_hit(buf, a0, tail, q1, term, plan, mut ls, 0)
+        } else {
+            a0 + k0
+        }
+        a1 = if k1 == 0 {
+            collect_hit(buf, a1, tail, q2, term, plan, mut ls, 1)
+        } else {
+            a1 + k1
+        }
+        a2 = if k2 == 0 {
+            collect_hit(buf, a2, tail, last, term, plan, mut ls, 2)
+        } else {
+            a2 + k2
+        }
+    }
+    if a0 < q1 {
+        ls.n0 = collect_shifts2_range(buf, a0 - tail, ls.p0, q1, term, plan, mut ls.s0, ls.n0)
+    }
+    if a1 < q2 {
+        ls.n1 = collect_shifts2_range(buf, a1 - tail, ls.p1, q2, term, plan, mut ls.s1, ls.n1)
+    }
+    if a2 < last {
+        ls.n2 = collect_shifts2_range(buf, a2 - tail, ls.p2, last, term, plan, mut ls.s2, ls.n2)
+    }
 }
 
 /// Like find_literal, for a nonempty lowercase ASCII-folded needle and its
