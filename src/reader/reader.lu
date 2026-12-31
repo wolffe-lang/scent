@@ -515,6 +515,141 @@ pub fn scan(
     mut writer: out.Output,
     stat: List[int],
 ) -> Result {
+    // Measured GNU first regular-file read is 96 KiB. Small regular files whose
+    // size is known from fstat use a right-sized first read (still 1 data read +
+    // 1 EOF read), growing back to 96 KiB if the file grows while reading.
+    var chunk_size = if stat[0] == 0 && stat[1] >= 0 && stat[1] < 98304 {
+        if stat[1] < 4096 then 4096 else stat[1] + 1
+    } else {
+        98304
+    }
+    let term = plan.term
+    // Fast small-file path for non-binary regular files under unlimited -c:
+    // observes an actual follow-up EOF before skipping State/region setup, and
+    // falls back seamlessly to the streaming loop on growth, EIO, or binary data.
+    var has_first = false
+    var first_buf = List[byte]()
+    var has_second = false
+    var second_buf = List[byte]()
+    var second_err = false
+    var second_err_code = 0
+    var first_eof = false
+    if !stdin &&
+        stat[0] == 0 &&
+        stat[1] > 0 &&
+        stat[1] <= 4096 &&
+        flags.binary != 2 &&
+        plan.exact_mode > 0 &&
+        !plan.multi.active &&
+        !plan.tracked &&
+        flags.count &&
+        !flags.quiet &&
+        flags.listing == 0 &&
+        !flags.invert &&
+        flags.limit == 9223372036854775807 {
+        var read_eof = false
+        var read_err = false
+        first_buf = fs_read_chunk(fd, chunk_size) else |e| match e {
+            eof => { read_eof = true; List[byte]() },
+            io => {
+                let code = os_error()
+                if !flags.silent {
+                    out.before_message(mut writer)
+                    eprint("{opts.program()}: {name}: {os_error_text(code)}")
+                }
+                read_err = true
+                List[byte]()
+            },
+        }
+        if read_err {
+            out.count(mut writer, flags, name, 0)
+            return Result { matched: false, error: true }
+        }
+        if read_eof || first_buf.len == 0 {
+            out.count(mut writer, flags, name, 0)
+            return Result { matched: false, error: writer.failed }
+        }
+        var follow_eof = false
+        second_buf = fs_read_chunk(fd, 4096) else |e| match e {
+            eof => { follow_eof = true; List[byte]() },
+            io => {
+                second_err = true
+                second_err_code = os_error()
+                List[byte]()
+            },
+        }
+        if follow_eof && first_buf.len <= 4096 {
+            if plan.exact_mode == 1 &&
+                !plan.lit.icase &&
+                plan.lit.needle.len >= 4 &&
+                plan.lit.needle.len <= 8 {
+                let matches = bytefind.count_small_simd(first_buf, term, plan.lit)
+                if matches == 0 {
+                    out.count(mut writer, flags, name, 0)
+                    return Result { matched: false, error: writer.failed }
+                }
+                let is_bin = !flags.zero &&
+                    flags.binary != 1 &&
+                    bytefind.find(first_buf, 0, 0 as byte) < first_buf.len
+                if !is_bin {
+                    out.count(mut writer, flags, name, matches)
+                    return Result { matched: true, error: writer.failed }
+                }
+            } else {
+                let is_bin = !flags.zero &&
+                    flags.binary != 1 &&
+                    bytefind.find(first_buf, 0, 0 as byte) < first_buf.len
+                if !is_bin {
+                    let last = find_last_term(first_buf, 0, term)
+                    var matches = 0
+                    if last >= 0 {
+                        let cr = bytefind.count_lines_plan(
+                            first_buf,
+                            0,
+                            last,
+                            term,
+                            plan.lit,
+                            plan.whole_lit,
+                            plan.exact_mode,
+                            flags.limit,
+                        )
+                        matches = cr.matched
+                    }
+                    if last + 1 < first_buf.len {
+                        if plan.exact_mode == 1 {
+                            if bytefind.has_match_plan(
+                                first_buf,
+                                last + 1,
+                                first_buf.len,
+                                plan.lit,
+                            ) {
+                                matches += 1
+                            }
+                        } else {
+                            matcher.workspace_next_read(mut ws)
+                            if matcher.line_matches(
+                                re,
+                                mut ws,
+                                first_buf,
+                                last + 1,
+                                first_buf.len,
+                            ) {
+                                matches += 1
+                            }
+                        }
+                    }
+                    out.count(mut writer, flags, name, matches)
+                    return Result { matched: matches > 0, error: writer.failed }
+                }
+            }
+        }
+        has_first = true
+        if follow_eof {
+            first_eof = true
+        } else if !second_err {
+            has_second = true
+        }
+    }
     var used: int = 0
     var stream_carry = false
     var stream_matched = false
@@ -542,17 +677,8 @@ pub fn scan(
     } else {
         19
     }
-    // Measured GNU first regular-file read is 96 KiB. Small regular files whose
-    // size is known from fstat use a right-sized first read (still 1 data read +
-    // 1 EOF read), growing back to 96 KiB if the file grows while reading.
-    var chunk_size = if stat[0] == 0 && stat[1] >= 0 && stat[1] < 98304 {
-        if stat[1] < 4096 then 4096 else stat[1] + 1
-    } else {
-        98304
-    }
     let keep_history = plan.keep_history
     let tracked = plan.tracked
-    let term = plan.term
     let literal_lines = plan.literal_lines
     let invert_count_lines = plan.invert_count_lines &&
         (!stdin || flags.limit == 9223372036854775807)
@@ -576,18 +702,39 @@ pub fn scan(
         while !st.stop {
             st = copy region chunk {
                 var current = copy st
-                let buf = fs_read_chunk(fd, chunk_size) else |e| match e {
-                    eof => { current.stop = true; List[byte]() },
-                    io => {
-                        let code = os_error()
-                        if !flags.silent {
-                            out.before_message(mut writer)
-                            eprint("{opts.program()}: {name}: {os_error_text(code)}")
-                        }
-                        error = true
-                        current.stop = true
-                        List[byte]()
-                    },
+                let buf = if has_first {
+                    has_first = false
+                    copy first_buf
+                } else if has_second {
+                    has_second = false
+                    copy second_buf
+                } else if second_err {
+                    second_err = false
+                    if !flags.silent {
+                        out.before_message(mut writer)
+                        eprint("{opts.program()}: {name}: {os_error_text(second_err_code)}")
+                    }
+                    error = true
+                    current.stop = true
+                    List[byte]()
+                } else if first_eof {
+                    first_eof = false
+                    current.stop = true
+                    List[byte]()
+                } else {
+                    fs_read_chunk(fd, chunk_size) else |e| match e {
+                        eof => { current.stop = true; List[byte]() },
+                        io => {
+                            let code = os_error()
+                            if !flags.silent {
+                                out.before_message(mut writer)
+                                eprint("{opts.program()}: {name}: {os_error_text(code)}")
+                            }
+                            error = true
+                            current.stop = true
+                            List[byte]()
+                        },
+                    }
                 }
                 if buf.len == chunk_size && chunk_size < 98304 { chunk_size = 98304 }
                 // EOF without a carried record has nothing left to match. Preserve

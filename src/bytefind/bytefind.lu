@@ -1333,6 +1333,376 @@ fn count_shifts2_3way_96k_icase(
 // Guarding `if buf.len >= OFF + SPAN + 2` positively with a constant 0..SPAN trip count lets
 // Wolf's rangeopt prove every load in-bounds (0 jae, 0 jo) and LLVM vectorize at VF=16 (32 B/iter)
 // with zero runtime guards and zero scalar epilogue. 512 B slabs minimize scalar rescan on hits.
+fn tri3_slab_0_512(buf: List[byte], a: byte, b: byte, c: byte) -> u8 {
+    var hit: u8 = 0
+    if buf.len >= 514 {
+        var i = 0
+        while i < 512 {
+            let pi = i & 511
+            let c0: u8 = if buf[pi] == a then 1 else 0
+            let c1: u8 = if buf[pi + 1] == b then 1 else 0
+            let c2: u8 = if buf[pi + 2] == c then 1 else 0
+            hit = hit | c0 & c1 & c2
+            i = pi + 1
+        }
+    }
+    hit
+}
+
+fn tri3_slab_512_512(buf: List[byte], a: byte, b: byte, c: byte) -> u8 {
+    var hit: u8 = 0
+    if buf.len >= 1026 {
+        var i = 0
+        while i < 512 {
+            let pi = i & 511
+            let c0: u8 = if buf[512 + pi] == a then 1 else 0
+            let c1: u8 = if buf[513 + pi] == b then 1 else 0
+            let c2: u8 = if buf[514 + pi] == c then 1 else 0
+            hit = hit | c0 & c1 & c2
+            i = pi + 1
+        }
+    }
+    hit
+}
+
+fn tri3_slab_1024_512(buf: List[byte], a: byte, b: byte, c: byte) -> u8 {
+    var hit: u8 = 0
+    if buf.len >= 1538 {
+        var i = 0
+        while i < 512 {
+            let pi = i & 511
+            let c0: u8 = if buf[1024 + pi] == a then 1 else 0
+            let c1: u8 = if buf[1025 + pi] == b then 1 else 0
+            let c2: u8 = if buf[1026 + pi] == c then 1 else 0
+            hit = hit | c0 & c1 & c2
+            i = pi + 1
+        }
+    }
+    hit
+}
+
+fn tri3_slab_1024_256(buf: List[byte], a: byte, b: byte, c: byte) -> u8 {
+    var hit: u8 = 0
+    if buf.len >= 1282 {
+        var i = 0
+        while i < 256 {
+            let pi = i & 255
+            let c0: u8 = if buf[1024 + pi] == a then 1 else 0
+            let c1: u8 = if buf[1025 + pi] == b then 1 else 0
+            let c2: u8 = if buf[1026 + pi] == c then 1 else 0
+            hit = hit | c0 & c1 & c2
+            i = pi + 1
+        }
+    }
+    hit
+}
+
+fn tri3_slab_1536_512(buf: List[byte], a: byte, b: byte, c: byte) -> u8 {
+    var hit: u8 = 0
+    if buf.len >= 2050 {
+        var i = 0
+        while i < 512 {
+            let pi = i & 511
+            let c0: u8 = if buf[1536 + pi] == a then 1 else 0
+            let c1: u8 = if buf[1537 + pi] == b then 1 else 0
+            let c2: u8 = if buf[1538 + pi] == c then 1 else 0
+            hit = hit | c0 & c1 & c2
+            i = pi + 1
+        }
+    }
+    hit
+}
+
+fn tri3_slab_1536_256(buf: List[byte], a: byte, b: byte, c: byte) -> u8 {
+    var hit: u8 = 0
+    if buf.len >= 1794 {
+        var i = 0
+        while i < 256 {
+            let pi = i & 255
+            let c0: u8 = if buf[1536 + pi] == a then 1 else 0
+            let c1: u8 = if buf[1537 + pi] == b then 1 else 0
+            let c2: u8 = if buf[1538 + pi] == c then 1 else 0
+            hit = hit | c0 & c1 & c2
+            i = pi + 1
+        }
+    }
+    hit
+}
+
+fn tri3_slab_2048_512(buf: List[byte], a: byte, b: byte, c: byte) -> u8 {
+    var hit: u8 = 0
+    if buf.len >= 2562 {
+        var i = 0
+        while i < 512 {
+            let pi = i & 511
+            let c0: u8 = if buf[2048 + pi] == a then 1 else 0
+            let c1: u8 = if buf[2049 + pi] == b then 1 else 0
+            let c2: u8 = if buf[2050 + pi] == c then 1 else 0
+            hit = hit | c0 & c1 & c2
+            i = pi + 1
+        }
+    }
+    hit
+}
+
+fn tri3_slab_2048_256(buf: List[byte], a: byte, b: byte, c: byte) -> u8 {
+    var hit: u8 = 0
+    if buf.len >= 2306 {
+        var i = 0
+        while i < 256 {
+            let pi = i & 255
+            let c0: u8 = if buf[2048 + pi] == a then 1 else 0
+            let c1: u8 = if buf[2049 + pi] == b then 1 else 0
+            let c2: u8 = if buf[2050 + pi] == c then 1 else 0
+            hit = hit | c0 & c1 & c2
+            i = pi + 1
+        }
+    }
+    hit
+}
+
+fn tri3_slab_2560_256(buf: List[byte], a: byte, b: byte, c: byte) -> u8 {
+    var hit: u8 = 0
+    if buf.len >= 2818 {
+        var i = 0
+        while i < 256 {
+            let pi = i & 255
+            let c0: u8 = if buf[2560 + pi] == a then 1 else 0
+            let c1: u8 = if buf[2561 + pi] == b then 1 else 0
+            let c2: u8 = if buf[2562 + pi] == c then 1 else 0
+            hit = hit | c0 & c1 & c2
+            i = pi + 1
+        }
+    }
+    hit
+}
+
+fn count_slab_shifts1(
+    buf: List[byte],
+    start: int,
+    lim: int,
+    tail3: int,
+    size: int,
+    term: byte,
+    ta: byte,
+    tb: byte,
+    plan: LiteralPlan,
+) -> (int, int) {
+    let n = buf.len
+    let end_off = size - 4
+    let w04 = plan.w04
+    let w_end4 = plan.w_end4
+    let md1 = plan.md1
+    var matched: int = 0
+    var p = start
+    while p < lim {
+        var k = plan.shifts1[buf[p + 2] as int] as int
+        while k != 0 {
+            p += k
+            if p >= lim { return (matched, p) }
+            k = plan.shifts1[buf[p + 2] as int] as int
+        }
+        if buf[p] == ta && buf[p + 1] == tb {
+            let s = p - tail3
+            let w4a = buf[s] as int |
+                buf[s + 1] as int << 8 |
+                buf[s + 2] as int << 16 |
+                buf[s + 3] as int << 24
+            let e4 = s + end_off
+            let w4b = buf[e4] as int |
+                buf[e4 + 1] as int << 8 |
+                buf[e4 + 2] as int << 16 |
+                buf[e4 + 3] as int << 24
+            if w4a == w04 && w4b == w_end4 {
+                matched += 1
+                var e = s + size
+                while e < n && buf[e] != term { e += 1 }
+                p = e + 1 + tail3
+            } else {
+                p += md1
+            }
+        } else {
+            p += md1
+        }
+    }
+    (matched, p)
+}
+
+/// Single-pass auto-vectorized SIMD counter for exact literals of length 4..8 on small files
+/// (1..4096 B). Checks 512 B / 256 B slabs with zero-trap VF=16 3-byte suffix pre-checks (0 jae,
+/// 0 epilogue, 32 B/iter) and only runs shifts1 verification on slabs with a trigram hit + short tail.
+pub fn count_small_simd(buf: List[byte], term: byte, plan: LiteralPlan) -> int {
+    let n = buf.len
+    let size = plan.needle.len
+    if size < 4 || size > 8 || n < size || plan.shifts1.len != 256 { return 0 }
+    let tail3 = size - 3
+    let ta = plan.needle[tail3]
+    let tb = plan.needle[tail3 + 1]
+    let tc = plan.needle[tail3 + 2]
+    var matched: int = 0
+    var p = tail3
+    if n >= 514 {
+        if tri3_slab_0_512(buf, ta, tb, tc) != 0 {
+            let (m, np) = count_slab_shifts1(buf, p, 512, tail3, size, term, ta, tb, plan)
+            matched += m
+            p = np
+        } else {
+            p = 512
+        }
+        if n >= 1026 {
+            if p < 1024 {
+                if tri3_slab_512_512(buf, ta, tb, tc) != 0 {
+                    let s = if p > 512 then p else 512
+                    let (m, np) = count_slab_shifts1(buf, s, 1024, tail3, size, term, ta, tb, plan)
+                    matched += m
+                    p = np
+                } else {
+                    p = 1024
+                }
+            }
+            if n >= 1538 {
+                if p < 1536 {
+                    if tri3_slab_1024_512(buf, ta, tb, tc) != 0 {
+                        let s = if p > 1024 then p else 1024
+                        let (m, np) = count_slab_shifts1(
+                            buf,
+                            s,
+                            1536,
+                            tail3,
+                            size,
+                            term,
+                            ta,
+                            tb,
+                            plan,
+                        )
+                        matched += m
+                        p = np
+                    } else {
+                        p = 1536
+                    }
+                }
+                if n >= 2050 {
+                    if p < 2048 {
+                        if tri3_slab_1536_512(buf, ta, tb, tc) != 0 {
+                            let s = if p > 1536 then p else 1536
+                            let (m, np) = count_slab_shifts1(
+                                buf,
+                                s,
+                                2048,
+                                tail3,
+                                size,
+                                term,
+                                ta,
+                                tb,
+                                plan,
+                            )
+                            matched += m
+                            p = np
+                        } else {
+                            p = 2048
+                        }
+                    }
+                    if n >= 2562 {
+                        if p < 2560 {
+                            if tri3_slab_2048_512(buf, ta, tb, tc) != 0 {
+                                let s = if p > 2048 then p else 2048
+                                let (m, np) = count_slab_shifts1(
+                                    buf,
+                                    s,
+                                    2560,
+                                    tail3,
+                                    size,
+                                    term,
+                                    ta,
+                                    tb,
+                                    plan,
+                                )
+                                matched += m
+                                p = np
+                            } else {
+                                p = 2560
+                            }
+                        }
+                        if n >= 2818 && p < 2816 {
+                            if tri3_slab_2560_256(buf, ta, tb, tc) != 0 {
+                                let s = if p > 2560 then p else 2560
+                                let (m, np) = count_slab_shifts1(
+                                    buf,
+                                    s,
+                                    2816,
+                                    tail3,
+                                    size,
+                                    term,
+                                    ta,
+                                    tb,
+                                    plan,
+                                )
+                                matched += m
+                                p = np
+                            } else {
+                                p = 2816
+                            }
+                        }
+                    } else if n >= 2306 && p < 2304 {
+                        if tri3_slab_2048_256(buf, ta, tb, tc) != 0 {
+                            let s = if p > 2048 then p else 2048
+                            let (m, np) = count_slab_shifts1(
+                                buf,
+                                s,
+                                2304,
+                                tail3,
+                                size,
+                                term,
+                                ta,
+                                tb,
+                                plan,
+                            )
+                            matched += m
+                            p = np
+                        } else {
+                            p = 2304
+                        }
+                    }
+                } else if n >= 1794 && p < 1792 {
+                    if tri3_slab_1536_256(buf, ta, tb, tc) != 0 {
+                        let s = if p > 1536 then p else 1536
+                        let (m, np) = count_slab_shifts1(
+                            buf,
+                            s,
+                            1792,
+                            tail3,
+                            size,
+                            term,
+                            ta,
+                            tb,
+                            plan,
+                        )
+                        matched += m
+                        p = np
+                    } else {
+                        p = 1792
+                    }
+                }
+            } else if n >= 1282 && p < 1280 {
+                if tri3_slab_1024_256(buf, ta, tb, tc) != 0 {
+                    let s = if p > 1024 then p else 1024
+                    let (m, np) = count_slab_shifts1(buf, s, 1280, tail3, size, term, ta, tb, plan)
+                    matched += m
+                    p = np
+                } else {
+                    p = 1280
+                }
+            }
+        }
+    }
+    let lim = n - 2
+    if p < lim {
+        let (m, _) = count_slab_shifts1(buf, p, lim, tail3, size, term, ta, tb, plan)
+        matched += m
+    }
+    matched
+}
+
 fn count_shifts2_3way_96k(
     buf: List[byte],
     pos: int,
