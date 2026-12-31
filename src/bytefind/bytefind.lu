@@ -36,6 +36,80 @@ pub fn all_ascii(buf: List[byte]) -> bool {
             }
             return acc < 128
         }
+    } else if n >= 512 {
+        while i < 512 {
+            let k = i & 511
+            acc = acc | buf[k] as int as u8
+            i = k + 1
+        }
+        if acc >= 128 { return false }
+        if n >= 1024 {
+            var j = 0
+            while j < 512 {
+                let k = j & 511
+                acc = acc | buf[512 + k] as int as u8
+                j = k + 1
+            }
+            if acc >= 128 { return false }
+            i = 1024
+            if n >= 1536 {
+                var j2 = 0
+                while j2 < 512 {
+                    let k = j2 & 511
+                    acc = acc | buf[1024 + k] as int as u8
+                    j2 = k + 1
+                }
+                if acc >= 128 { return false }
+                i = 1536
+                if n >= 2048 {
+                    var j3 = 0
+                    while j3 < 512 {
+                        let k = j3 & 511
+                        acc = acc | buf[1536 + k] as int as u8
+                        j3 = k + 1
+                    }
+                    if acc >= 128 { return false }
+                    i = 2048
+                    if n >= 2560 {
+                        var j4 = 0
+                        while j4 < 512 {
+                            let k = j4 & 511
+                            acc = acc | buf[2048 + k] as int as u8
+                            j4 = k + 1
+                        }
+                        if acc >= 128 { return false }
+                        i = 2560
+                    } else if n >= 2304 {
+                        var j4 = 0
+                        while j4 < 256 {
+                            let k = j4 & 255
+                            acc = acc | buf[2048 + k] as int as u8
+                            j4 = k + 1
+                        }
+                        if acc >= 128 { return false }
+                        i = 2304
+                    }
+                } else if n >= 1792 {
+                    var j3 = 0
+                    while j3 < 256 {
+                        let k = j3 & 255
+                        acc = acc | buf[1536 + k] as int as u8
+                        j3 = k + 1
+                    }
+                    if acc >= 128 { return false }
+                    i = 1792
+                }
+            } else if n >= 1280 {
+                var j2 = 0
+                while j2 < 256 {
+                    let k = j2 & 255
+                    acc = acc | buf[1024 + k] as int as u8
+                    j2 = k + 1
+                }
+                if acc >= 128 { return false }
+                i = 1280
+            }
+        }
     }
     while i + 8 <= n {
         let m = buf[i] as int |
@@ -1701,6 +1775,283 @@ pub fn count_small_simd(buf: List[byte], term: byte, plan: LiteralPlan) -> int {
         matched += m
     }
     matched
+}
+
+fn find_slab_shifts1(
+    buf: List[byte],
+    start: int,
+    lim: int,
+    tail3: int,
+    size: int,
+    term: byte,
+    ta: byte,
+    tb: byte,
+    plan: LiteralPlan,
+    mut out: List[int],
+    used_in: int,
+) -> (int, int) {
+    let n = buf.len
+    let end_off = size - 4
+    let w04 = plan.w04
+    let w_end4 = plan.w_end4
+    let md1 = plan.md1
+    var used = used_in
+    var p = start
+    while p < lim {
+        var k = plan.shifts1[buf[p + 2] as int] as int
+        while k != 0 {
+            p += k
+            if p >= lim { return (used, p) }
+            k = plan.shifts1[buf[p + 2] as int] as int
+        }
+        if buf[p] == ta && buf[p + 1] == tb {
+            let s = p - tail3
+            let w4a = buf[s] as int |
+                buf[s + 1] as int << 8 |
+                buf[s + 2] as int << 16 |
+                buf[s + 3] as int << 24
+            let e4 = s + end_off
+            let w4b = buf[e4] as int |
+                buf[e4 + 1] as int << 8 |
+                buf[e4 + 2] as int << 16 |
+                buf[e4 + 3] as int << 24
+            if w4a == w04 && w4b == w_end4 {
+                if used < out.len { out[used] = s } else { (mut out).push(s) }
+                used += 1
+                var e = s + size
+                while e < n && buf[e] != term { e += 1 }
+                p = e + 1 + tail3
+            } else {
+                p += md1
+            }
+        } else {
+            p += md1
+        }
+    }
+    (used, p)
+}
+
+/// Single-pass auto-vectorized SIMD matcher for exact literals of length 4..8 on small files
+/// (1..4096 B). Records the first match offset of each matching line into `out[0..count]` so
+/// printing paths do not rescan matching files a second time.
+pub fn find_small_simd(buf: List[byte], term: byte, plan: LiteralPlan, mut out: List[int]) -> int {
+    let n = buf.len
+    let size = plan.needle.len
+    if size < 4 || size > 8 || n < size || plan.shifts1.len != 256 { return 0 }
+    let tail3 = size - 3
+    let ta = plan.needle[tail3]
+    let tb = plan.needle[tail3 + 1]
+    let tc = plan.needle[tail3 + 2]
+    var used: int = 0
+    var p = tail3
+    if n >= 514 {
+        if tri3_slab_0_512(buf, ta, tb, tc) != 0 {
+            let (u, np) = find_slab_shifts1(
+                buf,
+                p,
+                512,
+                tail3,
+                size,
+                term,
+                ta,
+                tb,
+                plan,
+                mut out,
+                used,
+            )
+            used = u
+            p = np
+        } else {
+            p = 512
+        }
+        if n >= 1026 {
+            if p < 1024 {
+                if tri3_slab_512_512(buf, ta, tb, tc) != 0 {
+                    let s = if p > 512 then p else 512
+                    let (u, np) = find_slab_shifts1(
+                        buf,
+                        s,
+                        1024,
+                        tail3,
+                        size,
+                        term,
+                        ta,
+                        tb,
+                        plan,
+                        mut out,
+                        used,
+                    )
+                    used = u
+                    p = np
+                } else {
+                    p = 1024
+                }
+            }
+            if n >= 1538 {
+                if p < 1536 {
+                    if tri3_slab_1024_512(buf, ta, tb, tc) != 0 {
+                        let s = if p > 1024 then p else 1024
+                        let (u, np) = find_slab_shifts1(
+                            buf,
+                            s,
+                            1536,
+                            tail3,
+                            size,
+                            term,
+                            ta,
+                            tb,
+                            plan,
+                            mut out,
+                            used,
+                        )
+                        used = u
+                        p = np
+                    } else {
+                        p = 1536
+                    }
+                }
+                if n >= 2050 {
+                    if p < 2048 {
+                        if tri3_slab_1536_512(buf, ta, tb, tc) != 0 {
+                            let s = if p > 1536 then p else 1536
+                            let (u, np) = find_slab_shifts1(
+                                buf,
+                                s,
+                                2048,
+                                tail3,
+                                size,
+                                term,
+                                ta,
+                                tb,
+                                plan,
+                                mut out,
+                                used,
+                            )
+                            used = u
+                            p = np
+                        } else {
+                            p = 2048
+                        }
+                    }
+                    if n >= 2562 {
+                        if p < 2560 {
+                            if tri3_slab_2048_512(buf, ta, tb, tc) != 0 {
+                                let s = if p > 2048 then p else 2048
+                                let (u, np) = find_slab_shifts1(
+                                    buf,
+                                    s,
+                                    2560,
+                                    tail3,
+                                    size,
+                                    term,
+                                    ta,
+                                    tb,
+                                    plan,
+                                    mut out,
+                                    used,
+                                )
+                                used = u
+                                p = np
+                            } else {
+                                p = 2560
+                            }
+                        }
+                        if n >= 2818 && p < 2816 {
+                            if tri3_slab_2560_256(buf, ta, tb, tc) != 0 {
+                                let s = if p > 2560 then p else 2560
+                                let (u, np) = find_slab_shifts1(
+                                    buf,
+                                    s,
+                                    2816,
+                                    tail3,
+                                    size,
+                                    term,
+                                    ta,
+                                    tb,
+                                    plan,
+                                    mut out,
+                                    used,
+                                )
+                                used = u
+                                p = np
+                            } else {
+                                p = 2816
+                            }
+                        }
+                    } else if n >= 2306 && p < 2304 {
+                        if tri3_slab_2048_256(buf, ta, tb, tc) != 0 {
+                            let s = if p > 2048 then p else 2048
+                            let (u, np) = find_slab_shifts1(
+                                buf,
+                                s,
+                                2304,
+                                tail3,
+                                size,
+                                term,
+                                ta,
+                                tb,
+                                plan,
+                                mut out,
+                                used,
+                            )
+                            used = u
+                            p = np
+                        } else {
+                            p = 2304
+                        }
+                    }
+                } else if n >= 1794 && p < 1792 {
+                    if tri3_slab_1536_256(buf, ta, tb, tc) != 0 {
+                        let s = if p > 1536 then p else 1536
+                        let (u, np) = find_slab_shifts1(
+                            buf,
+                            s,
+                            1792,
+                            tail3,
+                            size,
+                            term,
+                            ta,
+                            tb,
+                            plan,
+                            mut out,
+                            used,
+                        )
+                        used = u
+                        p = np
+                    } else {
+                        p = 1792
+                    }
+                }
+            } else if n >= 1282 && p < 1280 {
+                if tri3_slab_1024_256(buf, ta, tb, tc) != 0 {
+                    let s = if p > 1024 then p else 1024
+                    let (u, np) = find_slab_shifts1(
+                        buf,
+                        s,
+                        1280,
+                        tail3,
+                        size,
+                        term,
+                        ta,
+                        tb,
+                        plan,
+                        mut out,
+                        used,
+                    )
+                    used = u
+                    p = np
+                } else {
+                    p = 1280
+                }
+            }
+        }
+    }
+    let lim = n - 2
+    if p < lim {
+        let (u, _) = find_slab_shifts1(buf, p, lim, tail3, size, term, ta, tb, plan, mut out, used)
+        used = u
+    }
+    used
 }
 
 fn count_shifts2_3way_96k(
@@ -3401,20 +3752,6 @@ fn has_match_shifts2_3way(buf: List[byte], lo: int, hi: int, plan: LiteralPlan) 
     false
 }
 
-/// True if `plan.needle` occurs anywhere in `buf[lo .. hi)`.
-/// Uses 3-way parallel 2-byte shifts2 on long dense spans (e.g. >96 KiB lines).
-pub fn has_match_plan(buf: List[byte], lo: int, hi: int, plan: LiteralPlan) -> bool {
-    let size = plan.needle.len
-    if size == 0 || hi - lo < size { return false }
-    if size >= 2 && hi - lo >= 2048 && size * 4 < hi - lo && plan.shifts2.len == 4096 {
-        let density = probe_rare_dense(buf, lo, hi, plan)
-        if density < 0 { return false }
-        if density > 0 { return has_match_shifts2_3way(buf, lo, hi, plan) }
-    }
-    var cur = cursor_new()
-    find_plan(buf, lo, hi, plan, mut cur) >= 0
-}
-
 /// Find up to 256 non-overlapping occurrences of `plan.needle` in `buf[from .. last)`.
 /// Stores match start offsets into `out[0..count]` and returns `(count, next_pos)`.
 pub fn find_only_batch(
@@ -3427,7 +3764,7 @@ pub fn find_only_batch(
 ) -> (int, int) {
     let size = plan.needle.len
     if size == 0 || from + size > last { return (0, last) }
-    if cur.start_pos < 0 && last - from >= 2048 && size >= 2 && plan.shifts2.len >= 1024 {
+    if cur.start_pos < 0 && last - from >= 2048 && size >= 2 && plan.shifts2.len == 4096 {
         let density = probe_rare_dense(buf, from, last, plan)
         cur.start_pos = from
         if density < 0 { return (0, last) }
@@ -3603,4 +3940,18 @@ pub fn find_only_batch(
         pos = hit + size
     }
     (count, pos)
+}
+
+/// True if `plan.needle` occurs anywhere in `buf[lo .. hi)`.
+/// Uses 3-way parallel 2-byte shifts2 on long dense spans (e.g. >96 KiB lines).
+pub fn has_match_plan(buf: List[byte], lo: int, hi: int, plan: LiteralPlan) -> bool {
+    let size = plan.needle.len
+    if size == 0 || hi - lo < size { return false }
+    if size >= 2 && hi - lo >= 2048 && size * 4 < hi - lo && plan.shifts2.len == 4096 {
+        let density = probe_rare_dense(buf, lo, hi, plan)
+        if density < 0 { return false }
+        if density > 0 { return has_match_shifts2_3way(buf, lo, hi, plan) }
+    }
+    var cur = cursor_new()
+    find_plan(buf, lo, hi, plan, mut cur) >= 0
 }
