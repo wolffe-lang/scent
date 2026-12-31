@@ -138,6 +138,8 @@ pub fn folded_shifts(needle: List[byte]) -> List[int] {
 pub struct LiteralPlan {
     needle: List[byte],
     masks: List[int],
+    shifts1: List[byte],
+    md1: int,
     shifts2: List[byte],
     md2: int,
     icase: bool,
@@ -235,6 +237,8 @@ pub fn plan_new(needle: List[byte], icase: bool) -> LiteralPlan {
         return LiteralPlan {
             needle: List[byte](),
             masks: List[int](),
+            shifts1: List[byte](),
+            md1: 1,
             shifts2: List[byte](),
             md2: 1,
             icase: icase,
@@ -267,6 +271,26 @@ pub fn plan_new(needle: List[byte], icase: bool) -> LiteralPlan {
     while i < size {
         (mut masks).push(if icase then case_bit(needle[i] as int) else 0)
         i += 1
+    }
+    // 256-byte L1-resident 1-byte Horspool shift table (handles icase in table).
+    var shifts1 = List[byte]()
+    var md1 = 1
+    if size >= 2 {
+        let max_s1 = (if size > 255 then 255 else size) as byte
+        for _ in 0..256 { (mut shifts1).push(max_s1) }
+        i = 0
+        while i + 1 < size {
+            let d = size - 1 - i
+            let sd = (if d > 255 then 255 else d) as byte
+            let u = needle[i] as int
+            shifts1[u] = sd
+            if icase { shifts1[u ^ case_bit(u)] = sd }
+            i += 1
+        }
+        let last_u = needle[size - 1] as int
+        md1 = shifts1[last_u] as int
+        shifts1[last_u] = 0 as byte
+        if icase { shifts1[last_u ^ case_bit(last_u)] = 0 as byte }
     }
     // 1 KiB L1-resident 2-byte hashed shift table: idx = ((b1 & 31) << 5) | (b2 & 31).
     // ASCII letters a..z and A..Z map to 1..26 identically under & 31, and space maps to 0.
@@ -341,6 +365,8 @@ pub fn plan_new(needle: List[byte], icase: bool) -> LiteralPlan {
     LiteralPlan {
         needle: copy needle,
         masks: masks,
+        shifts1: shifts1,
+        md1: md1,
         shifts2: shifts2,
         md2: md2,
         icase: icase,
@@ -2305,4 +2331,194 @@ pub fn has_match_plan(buf: List[byte], lo: int, hi: int, plan: LiteralPlan) -> b
     }
     var cur = cursor_new()
     find_plan(buf, lo, hi, plan, mut cur) >= 0
+}
+
+/// Find up to 256 non-overlapping occurrences of `plan.needle` in `buf[from .. last)`.
+/// Stores match start offsets into `out[0..count]` and returns `(count, next_pos)`.
+pub fn find_only_batch(
+    buf: List[byte],
+    from: int,
+    last: int,
+    plan: LiteralPlan,
+    mut cur: ChunkCursor,
+    mut out: List[int],
+) -> (int, int) {
+    let size = plan.needle.len
+    if size == 0 || from + size > last { return (0, last) }
+    if cur.start_pos < 0 && last - from >= 2048 && size >= 2 && plan.shifts2.len >= 1024 {
+        let density = probe_rare_dense(buf, from, last, plan)
+        cur.start_pos = from
+        if density < 0 { return (0, last) }
+        if density > 0 { cur.use_ufast = true }
+    }
+    if cur.use_ufast &&
+        buf.len == 98304 &&
+        last < 98304 &&
+        size >= 3 &&
+        size <= 8 &&
+        plan.shifts1.len == 256 {
+        let tail = size - 1
+        let md1 = plan.md1
+        var count = 0
+        var at = from + tail
+        let hi_lo = if last < 65536 then last else 65536
+        if !plan.icase {
+            while at < hi_lo && count < 256 {
+                if buf.len != 98304 || plan.shifts1.len != 256 { break }
+                var k = 1
+                while at < hi_lo {
+                    let i0 = at & 65535
+                    k = plan.shifts1[buf[i0] as int] as int
+                    if k == 0 { break }
+                    at = i0 + k
+                }
+                if at >= hi_lo { break }
+                let s = at - tail & 65535
+                var ok = buf[s] == plan.b0 && buf[s + 1] == plan.b1
+                if ok && size > 3 {
+                    ok = buf[s + 2] == plan.b2 &&
+                        (size < 5 || buf[s + 3] == plan.b3) &&
+                        (size < 6 || buf[s + 4] == plan.b4) &&
+                        (size < 7 || buf[s + 5] == plan.b5) &&
+                        (size < 8 || buf[s + 6] == plan.b6)
+                }
+                if ok {
+                    if count < out.len { out[count] = s } else { (mut out).push(s) }
+                    count += 1
+                    at = s + size + tail
+                } else {
+                    at += md1
+                }
+            }
+            if count == 256 { return (count, at - tail) }
+            while at < last && at - tail < 65536 && count < 256 {
+                if buf.len != 98304 || plan.shifts1.len != 256 { break }
+                let s = at - tail
+                if match_at(buf, s, plan) {
+                    if count < out.len { out[count] = s } else { (mut out).push(s) }
+                    count += 1
+                    at = s + size + tail
+                } else {
+                    at += 1
+                }
+            }
+            if count == 256 { return (count, at - tail) }
+            var u = at - 65536
+            let u_end = last - 65536
+            while u >= tail && u < u_end && count < 256 {
+                if buf.len != 98304 || plan.shifts1.len != 256 { break }
+                var k = 1
+                while u < u_end {
+                    let i2 = u & 32767
+                    k = plan.shifts1[buf[65536 | i2] as int] as int
+                    if k == 0 { break }
+                    u = i2 + k
+                }
+                if u >= u_end { break }
+                let su = u - tail & 32767
+                var ok = buf[65536 | su] == plan.b0 && buf[65536 | su + 1 & 32767] == plan.b1
+                if ok && size > 3 {
+                    ok = buf[65536 | su + 2 & 32767] == plan.b2 &&
+                        (size < 5 || buf[65536 | su + 3 & 32767] == plan.b3) &&
+                        (size < 6 || buf[65536 | su + 4 & 32767] == plan.b4) &&
+                        (size < 7 || buf[65536 | su + 5 & 32767] == plan.b5) &&
+                        (size < 8 || buf[65536 | su + 6 & 32767] == plan.b6)
+                }
+                if ok {
+                    let s = 65536 + su
+                    if count < out.len { out[count] = s } else { (mut out).push(s) }
+                    count += 1
+                    u = su + size + tail
+                } else {
+                    u += md1
+                }
+            }
+            if count == 256 { return (count, 65536 + u - tail) }
+            return (count, last)
+        }
+        while at < hi_lo && count < 256 {
+            if buf.len != 98304 || plan.shifts1.len != 256 { break }
+            var k = 1
+            while at < hi_lo {
+                let i0 = at & 65535
+                k = plan.shifts1[buf[i0] as int] as int
+                if k == 0 { break }
+                at = i0 + k
+            }
+            if at >= hi_lo { break }
+            let s = at - tail & 65535
+            var ok = buf[s] as int | plan.m0 == plan.b0 as int &&
+                buf[s + 1] as int | plan.m1 == plan.b1 as int
+            if ok && size > 3 {
+                ok = buf[s + 2] as int | plan.m2 == plan.b2 as int &&
+                    (size < 5 || buf[s + 3] as int | plan.m3 == plan.b3 as int) &&
+                    (size < 6 || buf[s + 4] as int | plan.m4 == plan.b4 as int) &&
+                    (size < 7 || buf[s + 5] as int | plan.m5 == plan.b5 as int) &&
+                    (size < 8 || buf[s + 6] as int | plan.m6 == plan.b6 as int)
+            }
+            if ok {
+                if count < out.len { out[count] = s } else { (mut out).push(s) }
+                count += 1
+                at = s + size + tail
+            } else {
+                at += md1
+            }
+        }
+        if count == 256 { return (count, at - tail) }
+        while at < last && at - tail < 65536 && count < 256 {
+            if buf.len != 98304 || plan.shifts1.len != 256 { break }
+            let s = at - tail
+            if match_at(buf, s, plan) {
+                if count < out.len { out[count] = s } else { (mut out).push(s) }
+                count += 1
+                at = s + size + tail
+            } else {
+                at += 1
+            }
+        }
+        if count == 256 { return (count, at - tail) }
+        var u = at - 65536
+        let u_end = last - 65536
+        while u >= tail && u < u_end && count < 256 {
+            if buf.len != 98304 || plan.shifts1.len != 256 { break }
+            var k = 1
+            while u < u_end {
+                let i2 = u & 32767
+                k = plan.shifts1[buf[65536 | i2] as int] as int
+                if k == 0 { break }
+                u = i2 + k
+            }
+            if u >= u_end { break }
+            let su = u - tail & 32767
+            var ok = buf[65536 | su] as int | plan.m0 == plan.b0 as int &&
+                buf[65536 | su + 1 & 32767] as int | plan.m1 == plan.b1 as int
+            if ok && size > 3 {
+                ok = buf[65536 | su + 2 & 32767] as int | plan.m2 == plan.b2 as int &&
+                    (size < 5 || buf[65536 | su + 3 & 32767] as int | plan.m3 == plan.b3 as int) &&
+                    (size < 6 || buf[65536 | su + 4 & 32767] as int | plan.m4 == plan.b4 as int) &&
+                    (size < 7 || buf[65536 | su + 5 & 32767] as int | plan.m5 == plan.b5 as int) &&
+                    (size < 8 || buf[65536 | su + 6 & 32767] as int | plan.m6 == plan.b6 as int)
+            }
+            if ok {
+                let s = 65536 + su
+                if count < out.len { out[count] = s } else { (mut out).push(s) }
+                count += 1
+                u = su + size + tail
+            } else {
+                u += md1
+            }
+        }
+        if count == 256 { return (count, 65536 + u - tail) }
+        return (count, last)
+    }
+    var count = 0
+    var pos = from
+    while pos + size <= last && count < 256 {
+        let hit = find_plan(buf, pos, last, plan, mut cur)
+        if hit < 0 { return (count, last) }
+        if count < out.len { out[count] = hit } else { (mut out).push(hit) }
+        count += 1
+        pos = hit + size
+    }
+    (count, pos)
 }

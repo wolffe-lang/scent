@@ -385,6 +385,7 @@ pub struct ScanPlan {
     utf8_lines: bool,
     exact_mode: int,
     exact_span: bool,
+    lit_ascii: bool,
     skip_prefilter: bool,
     lit: bytefind.LiteralPlan,
     whole_lit: bytefind.LiteralPlan,
@@ -487,6 +488,7 @@ pub fn plan_new(flags: opts.Options, re: matcher.Matcher) -> ScanPlan {
         utf8_lines: utf8_lines,
         exact_mode: exact_mode,
         exact_span: exact_span,
+        lit_ascii: lit.needle.len > 0 && bytefind.all_ascii(lit.needle),
         skip_prefilter: skip_prefilter,
         lit: lit,
         whole_lit: whole_lit,
@@ -846,6 +848,71 @@ pub fn scan(
                                         at = last + 1
                                         continue
                                     }
+                                }
+                                if plan.exact_mode == 1 &&
+                                    plan.exact_span &&
+                                    flags.only &&
+                                    !plan.multi.active &&
+                                    !flags.number &&
+                                    !flags.offset &&
+                                    flags.before == 0 &&
+                                    flags.after == 0 &&
+                                    !flags.context &&
+                                    !flags.colors.enabled &&
+                                    !flags.tab &&
+                                    !flags.line_buffered &&
+                                    !flags.count &&
+                                    !flags.quiet &&
+                                    flags.listing == 0 &&
+                                    flags.limit - current.matches > last - lo + 1 &&
+                                    (plan.lit_ascii || !flags.utf8 || flags.binary == 1) {
+                                    var opos = lo
+                                    var ocur = bytefind.cursor_new()
+                                    while opos < last && !current.stop {
+                                        let (cnt, next_pos) = bytefind.find_only_batch(
+                                            buf,
+                                            opos,
+                                            last,
+                                            plan.lit,
+                                            mut ocur,
+                                            mut line_spans.s0,
+                                        )
+                                        if cnt > 0 {
+                                            current.matches += cnt
+                                            writer.any_group = true
+                                            var oi = 0
+                                            while oi < cnt {
+                                                let h = line_spans.s0[oi]
+                                                if flags.filename == 1 {
+                                                    out.text(mut writer, name)
+                                                    out.byte_put(
+                                                        mut writer,
+                                                        if flags.null_name {
+                                                            0 as byte
+                                                        } else {
+                                                            58 as byte
+                                                        },
+                                                    )
+                                                }
+                                                out.window(mut writer, buf, h, h + nlen)
+                                                out.byte_put(mut writer, term)
+                                                oi += 1
+                                            }
+                                            if writer.failed {
+                                                error = true
+                                                current.stop = true
+                                                break
+                                            }
+                                        }
+                                        opos = next_pos
+                                    }
+                                    if !current.stop {
+                                        current.offset += last + 1 - lo
+                                        lo = last + 1
+                                        at = last + 1
+                                        continue
+                                    }
+                                    break
                                 }
                                 if plan.exact_mode == 1 &&
                                     !flags.only &&
