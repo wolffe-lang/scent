@@ -35,7 +35,8 @@ feeds each operand through `reader.scan` to the byte writer in `out`.
   nonempty spans only, avoiding quadratic rescans with empty alternatives. `compile(patterns: List[List[byte]], syntax,
   flags, utf8, mut diagnostics) -> Matcher ! {invalid}` compiles F through KMP
   and G/E through `re`. Diagnostics retain pattern-file line provenance;
-  duplicate pattern bytes compile once.
+  duplicate pattern bytes compile once. ASCII text in a UTF-8 search is read without
+  decoding or fold lookups, and a search anchored at the line start stops at a dead state.
 - `src/re/`: the independent C/UTF-8 BRE/ERE engine for the default syntax (#6)
   dispatch. [RE.md](RE.md) specifies immutable compilation, a separate
   workspace, selection before nonempty span stepping, and the reviewed
@@ -50,8 +51,12 @@ feeds each operand through `reader.scan` to the byte writer in `out`.
   A literal every selected line must hold (`matcher.search_literal`) is looked for
   across the whole read, and only the lines it lands in reach the matcher. The lines
   passed over are counted, printed as trailing context (`trail`) or kept as leading
-  context (`keep`). `-v`, several literals and a read with a NUL go line by line, and
-  so does the rest of a read where the literal turns out to be common.
+  context (`keep`). Where the literal alone decides a line (`matcher.exact_mode`: a
+  plain literal, `-x`, or `-w` in the C locale), matching lines are found or counted in
+  the chunk search however common they are, and `-v -c` counts the rest. `-v` otherwise,
+  several literals and a read with a NUL go line by line, and so does the rest of a read
+  where a literal that does not decide the line turns out to be common. The plan for a
+  search (`reader.plan_new`) is made once a run.
   Each read/format/output turn has a temporary region. Carried bytes,
   context buffers live in a separate explicit region. The matcher
   workspace and the stdout buffer live outside it, for the whole run: every write

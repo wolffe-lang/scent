@@ -10,6 +10,14 @@
 
 - A search for a pattern that must hold one literal passes over the lines without it a whole read at a time with `-n`, `-b`, `-o`, context, colour and `--line-buffered` too, and in UTF-8 locales with and without `-i`. Before, it did so only in the C locale with none of those options, and with `-F -i` in UTF-8. Output is unchanged.
 
+- A search for one literal that decides a line by itself (a plain pattern, `-x`, or `-w` in the C locale) no longer hands the lines that hold it to the matcher one by one, however many they are: on counted inputs where 6,347 to 10,000 lines did, 2 do. Output is unchanged.
+
+- In a UTF-8 locale, ASCII text is no longer decoded byte by byte: three counted searches go from over 9,000 decodes to 12, and three from over 5,000 case-folding lookups to none. Output is unchanged.
+
+- A pattern that can only match from the start of a line stops reading a line once no match is possible: 120 table reads where there were 8,160 on 120 rejected lines. Output is unchanged.
+
+- With leading context, a line already printed is no longer saved for it: two counted searches go from 2,000 saves to none. Output is unchanged.
+
 - Lines are copied into the output block in runs instead of byte by byte. What is written, and when, is unchanged.
 
 ## 0.2.1 — 2026-12-15
