@@ -277,6 +277,35 @@ def main():
             ok = fp_calls == 0
             failed += not ok
             print(f'{"PASS" if ok else "FAIL"} {name} find_plan={fp_calls} (max 0)', flush=True)
+
+        # Exact-literal -o must emit matched spans directly from the chunk search
+        # instead of re-searching every whole line a second time via matcher.next_span.
+        span_src = tmp / 'span-probe' / 'src'
+        shutil.copytree(ROOT / 'src', span_src)
+        mpath = span_src / 'matcher/matcher.lu'
+        mtext = mpath.read_text(encoding='utf-8')
+        span_site = '    if compiled.syntax == "F" {\n        let s = fixed.next_span('
+        if mtext.count(span_site) != 1:
+            raise ValueError('search-work: need one next_span probe site in matcher.lu')
+        mpath.write_text(mtext.replace(span_site, '    eprint("span")\n' + span_site), encoding='utf-8')
+        span_exe = tmp / 'span-probe' / 'probe'
+        subprocess.run([os.environ['WOLF'], 'build', '--deny-warnings', 'src/scent.lu', '-o', span_exe],
+                       cwd=tmp / 'span-probe', check=True)
+        for name, locale, args in [
+                ('dense-only-exact', 'C', ['-o', 'needle']),
+                ('dense-only-utf8-icase', 'C.UTF-8', ['-i', '-o', 'nEEdle'])]:
+            runs = {}
+            for engine in ('auto', 'vm'):
+                env = dict(os.environ, LC_ALL=locale, SCENT_MATCH_ENGINE=engine)
+                runs[engine] = subprocess.run([span_exe, *args, dense_path], env=env, stdin=subprocess.DEVNULL, capture_output=True)
+                if runs[engine].returncode != 0:
+                    raise ValueError((name, engine, runs[engine].returncode, runs[engine].stderr[:200]))
+            if runs['auto'].stdout != runs['vm'].stdout:
+                raise ValueError(f'search-work: {name} engines print different bytes for {args}')
+            spans, limit = runs['auto'].stderr.count(b'span\n'), (READS + 2) * 2
+            ok = spans <= limit
+            failed += not ok
+            print(f'{"PASS" if ok else "FAIL"} search-{name} next-spans={spans} at-most={limit}', flush=True)
     return int(failed != 0)
 
 
