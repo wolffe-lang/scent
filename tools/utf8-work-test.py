@@ -130,7 +130,7 @@ def dense_work(tmp):
             ('dense-utf8-icase', ['-c', '-i', 'needle'], 0, 16),
             ('dense-utf8', ['-c', 'needle'], 0, 16),
             ('dense-utf8-icase-print', ['-i', 'needle'], 0, 16),
-            ('dense-utf8-multi-icase', ['-Fi', '-c', '-e', 'needle', '-e', 'zebra'], 0, 6000)]:
+            ('dense-utf8-multi-icase', ['-Fi', '-c', '-e', 'needle', '-e', 'zebra'], 0, 16)]:
         auto = subprocess.run([exe, *args, dense], env=dict(env, SCENT_MATCH_ENGINE='auto'), capture_output=True, check=True)
         vm = subprocess.run([exe, *args, dense], env=dict(env, SCENT_MATCH_ENGINE='vm'), capture_output=True, check=True)
         if auto.stdout != vm.stdout:

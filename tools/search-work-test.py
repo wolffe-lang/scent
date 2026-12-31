@@ -139,6 +139,28 @@ def main():
             ok = lines <= limit
             failed += not ok
             print(f'{"PASS" if ok else "FAIL"} search-dense-{name} matched-lines={lines} at-most={limit}', flush=True)
+
+        # Multi-pattern ASCII-exact fixed searches must also scan chunks without
+        # invoking matcher.line_matches on every whole line in the read.
+        pats1000_path = tmp / 'patterns1000'
+        pats1000_path.write_text('needle\n' + ''.join(f'absentword{i:04d}\n' for i in range(999)), encoding='ascii')
+        for name, locale, args in [
+                ('fixed-multi-count', 'C', ['-F', '-c', '-e', 'needle', '-e', 'zebra']),
+                ('fixed-multi-plain', 'C', ['-F', '-e', 'needle', '-e', 'zebra']),
+                ('fixed-multi-utf8-icase', 'C.UTF-8', ['-Fi', '-c', '-e', 'needle', '-e', 'zebra']),
+                ('fixed-1000-count', 'C', ['-F', '-c', '-f', str(pats1000_path)])]:
+            runs = {}
+            for engine in ('auto', 'vm'):
+                env = dict(os.environ, LC_ALL=locale, SCENT_MATCH_ENGINE=engine)
+                runs[engine] = subprocess.run([exe, *args, dense_path], env=env, stdin=subprocess.DEVNULL, capture_output=True)
+                if runs[engine].returncode not in (0, 1):
+                    raise ValueError((name, engine, runs[engine].returncode, runs[engine].stderr[:200]))
+            if runs['auto'].returncode != runs['vm'].returncode or runs['auto'].stdout != runs['vm'].stdout:
+                raise ValueError(f'search-work: multi {name} engines print different bytes for {args}')
+            lines, limit = runs['auto'].stderr.count(b'line\n'), READS + 2
+            ok = lines <= limit
+            failed += not ok
+            print(f'{"PASS" if ok else "FAIL"} search-dense-{name} matched-lines={lines} at-most={limit}', flush=True)
     return int(failed != 0)
 
 
