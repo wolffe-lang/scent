@@ -9,6 +9,26 @@ use opts
 use matcher
 use out
 
+/// `fs_read_chunk` that reads again when the read is interrupted (`EINTR`, 4 on
+/// Linux and macOS), as GNU grep does. Every other error is the caller's.
+fn read_chunk(fd: int, size: int) -> List[byte] ! {eof, io} {
+    loop {
+        var retry = false
+        let chunk = fs_read_chunk(fd, size) else |e| match e {
+            eof => { return eof },
+            io => {
+                if os_error() == 4 {
+                    retry = true
+                    List[byte]()
+                } else {
+                    return io
+                }
+            },
+        }
+        if !retry { return chunk }
+    }
+}
+
 struct Record {
     bytes: List[byte],
     used: int,
@@ -555,7 +575,7 @@ pub fn scan(
         ) {
         var read_eof = false
         var read_err = false
-        first_buf = fs_read_chunk(fd, chunk_size) else |e| match e {
+        first_buf = read_chunk(fd, chunk_size) else |e| match e {
             eof => { read_eof = true; List[byte]() },
             io => {
                 let code = os_error()
@@ -580,7 +600,7 @@ pub fn scan(
                 let matches = bytefind.find_small_simd(first_buf, term, plan.lit, mut line_spans.s0)
                 if matches == 0 {
                     var follow_eof = false
-                    second_buf = fs_read_chunk(fd, 4096) else |e| match e {
+                    second_buf = read_chunk(fd, 4096) else |e| match e {
                         eof => { follow_eof = true; List[byte]() },
                         io => {
                             second_err = true
@@ -603,7 +623,7 @@ pub fn scan(
                         bytefind.find(first_buf, 0, 0 as byte) < first_buf.len
                     if !is_bin {
                         var follow_eof = false
-                        second_buf = fs_read_chunk(fd, 4096) else |e| match e {
+                        second_buf = read_chunk(fd, 4096) else |e| match e {
                             eof => { follow_eof = true; List[byte]() },
                             io => {
                                 second_err = true
@@ -663,7 +683,7 @@ pub fn scan(
             has_first = true
         } else {
             var follow_eof = false
-            second_buf = fs_read_chunk(fd, 4096) else |e| match e {
+            second_buf = read_chunk(fd, 4096) else |e| match e {
                 eof => { follow_eof = true; List[byte]() },
                 io => {
                     second_err = true
@@ -816,7 +836,7 @@ pub fn scan(
                     current.stop = true
                     List[byte]()
                 } else {
-                    fs_read_chunk(fd, chunk_size) else |e| match e {
+                    read_chunk(fd, chunk_size) else |e| match e {
                         eof => { current.stop = true; List[byte]() },
                         io => {
                             let code = os_error()

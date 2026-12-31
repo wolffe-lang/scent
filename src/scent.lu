@@ -11,6 +11,26 @@ use opts
 use walk
 use re
 
+/// `fs_read_chunk` that reads again when the read is interrupted (`EINTR`, 4 on
+/// Linux and macOS), as GNU grep does. Every other error is the caller's.
+fn read_chunk(fd: int, size: int) -> List[byte] ! {eof, io} {
+    loop {
+        var retry = false
+        let chunk = fs_read_chunk(fd, size) else |e| match e {
+            eof => { return eof },
+            io => {
+                if os_error() == 4 {
+                    retry = true
+                    List[byte]()
+                } else {
+                    return io
+                }
+            },
+        }
+        if !retry { return chunk }
+    }
+}
+
 fn input(path: str) -> int ! {not_found, denied, io} {
     if path == "-" { return 0 }
     fs_open(path)?
@@ -91,7 +111,7 @@ fn run(initial: opts.Options) -> int {
                     var all = List[byte]()
                     var read_failed = false
                     loop {
-                        let chunk = fs_read_chunk(fd, 65536) else |e| match e {
+                        let chunk = read_chunk(fd, 65536) else |e| match e {
                             eof => { break },
                             io => {
                                 eprint(
