@@ -4,6 +4,12 @@
 // one-byte search is the runtime's vector scan (bytes_find: SSE2 on x86-64,
 // NEON on aarch64). Binary default mode additionally treats NUL as a
 // separator, which stays a scalar loop over two bytes.
+//
+// Multi-byte literal searches adapt between vector rare-byte scanning (best
+// when the rarest byte is genuinely rare in the chunk) and a 1 KiB L1-resident
+// 2-byte hashed Boyer-Moore-Horspool skip table run across 3 parallel
+// line-aligned chunk streams in a call-free inner skip loop so the compiler
+// keeps buffer and shift-table headers in registers and overlaps load latency.
 /// Return the next matching byte or the buffer length, without allocation.
 pub fn find(buf: List[byte], from: int, needle: byte) -> int {
     bytes_find(buf, needle, from) else buf.len
@@ -66,6 +72,11 @@ fn case_bit(unit: int) -> int {
     if unit >= 97 && unit <= 122 then 32 else 0
 }
 
+fn is_word_byte(b: byte) -> bool {
+    let c = b as int
+    c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 95
+}
+
 /// Horspool shifts for a needle already folded to lowercase ASCII. Index by
 /// the original input byte, so skipping doesn't fold each byte under the tail.
 pub fn folded_shifts(needle: List[byte]) -> List[int] {
@@ -85,6 +96,9 @@ pub fn folded_shifts(needle: List[byte]) -> List[int] {
 /// Precomputed byte-search metadata reused across reads and files.
 pub struct LiteralPlan {
     needle: List[byte],
+    masks: List[int],
+    shifts2: List[byte],
+    md2: int,
     icase: bool,
     rare_off: int,
     rare_byte: byte,
@@ -92,17 +106,42 @@ pub struct LiteralPlan {
     check_off: int,
     check_byte: byte,
     check_bit: int,
+    b0: byte,
+    b1: byte,
+    b2: byte,
+    b3: byte,
+    b4: byte,
+    b5: byte,
+    b6: byte,
+    b7: byte,
+    m0: int,
+    m1: int,
+    m2: int,
+    m3: int,
+    m4: int,
+    m5: int,
+    m6: int,
+    m7: int,
 }
 
-/// Monotonic per-chunk SIMD search cursors for case-insensitive two-byte scans.
+/// Monotonic per-chunk search state (case-insensitive SIMD cursors and adaptive switch).
 pub struct ChunkCursor {
     next_lo: int,
     next_hi: int,
+    use_ufast: bool,
+    probes: int,
+    start_pos: int,
+}
+
+/// Result of counting matching lines across one chunk.
+pub struct CountResult {
+    matched: int,
+    last_end: int,
 }
 
 /// Initialize an empty cursor for a new read buffer.
 pub fn cursor_new() -> ChunkCursor {
-    ChunkCursor { next_lo: -1, next_hi: -1 }
+    ChunkCursor { next_lo: -1, next_hi: -1, use_ufast: false, probes: 0, start_pos: -1 }
 }
 
 fn byte_rank(b: int) -> int {
@@ -118,11 +157,15 @@ fn byte_rank(b: int) -> int {
     5
 }
 
-/// Build a reusable SIMD rare-byte search plan for a literal (lowercase ASCII if icase).
+/// Build a reusable search plan for a literal (lowercase ASCII if icase).
 pub fn plan_new(needle: List[byte], icase: bool) -> LiteralPlan {
-    if needle.len == 0 {
+    let size = needle.len
+    if size == 0 {
         return LiteralPlan {
             needle: List[byte](),
+            masks: List[int](),
+            shifts2: List[byte](),
+            md2: 1,
             icase: icase,
             rare_off: 0,
             rare_byte: 0 as byte,
@@ -130,12 +173,62 @@ pub fn plan_new(needle: List[byte], icase: bool) -> LiteralPlan {
             check_off: 0,
             check_byte: 0 as byte,
             check_bit: 0,
+            b0: 0 as byte,
+            b1: 0 as byte,
+            b2: 0 as byte,
+            b3: 0 as byte,
+            b4: 0 as byte,
+            b5: 0 as byte,
+            b6: 0 as byte,
+            b7: 0 as byte,
+            m0: 0,
+            m1: 0,
+            m2: 0,
+            m3: 0,
+            m4: 0,
+            m5: 0,
+            m6: 0,
+            m7: 0,
         }
     }
+    var masks = List[int]()
+    var i = 0
+    while i < size {
+        (mut masks).push(if icase then case_bit(needle[i] as int) else 0)
+        i += 1
+    }
+    // 1 KiB L1-resident 2-byte hashed shift table: idx = ((b1 & 31) << 5) | (b2 & 31).
+    // ASCII letters a..z and A..Z map to 1..26 identically under & 31, and space maps to 0.
+    // All hash collisions take min(shift), preserving soundness for every byte pair.
+    var shifts2 = List[byte]()
+    var md2 = 1
+    if size >= 2 {
+        let max_shift = if size > 255 then 255 else size
+        for _ in 0..1024 { (mut shifts2).push(max_shift as byte) }
+        let s1 = (if size - 1 > 255 then 255 else size - 1) as byte
+        let h0 = needle[0] as int & 31
+        var p = 0
+        while p < 32 {
+            shifts2[p << 5 | h0] = s1
+            p += 1
+        }
+        i = 0
+        while i + 2 < size {
+            let d = size - 2 - i
+            let sd = (if d > 255 then 255 else d) as byte
+            let idx = (needle[i] as int & 31) << 5 | needle[i + 1] as int & 31
+            if sd < shifts2[idx] { shifts2[idx] = sd }
+            i += 1
+        }
+        let last_idx = (needle[size - 2] as int & 31) << 5 | needle[size - 1] as int & 31
+        md2 = shifts2[last_idx] as int
+        shifts2[last_idx] = 0 as byte
+    }
+
     var best_off = 0
     var best_rank = 1000
-    var i = 0
-    while i < needle.len {
+    i = 0
+    while i < size {
         let u = needle[i] as int
         var rank = byte_rank(u)
         if icase && case_bit(u) != 0 { rank += 40 }
@@ -149,10 +242,10 @@ pub fn plan_new(needle: List[byte], icase: bool) -> LiteralPlan {
     let rare_byte = needle[best_off]
     let rare_alt = (if icase then ru ^ case_bit(ru) else ru) as byte
     var check_off = best_off
-    if needle.len > 1 {
+    if size > 1 {
         var second_rank = 1000
         i = 0
-        while i < needle.len {
+        while i < size {
             if i != best_off {
                 let u = needle[i] as int
                 var rank = byte_rank(u)
@@ -166,8 +259,19 @@ pub fn plan_new(needle: List[byte], icase: bool) -> LiteralPlan {
         }
     }
     let cu = needle[check_off] as int
+    let m0 = if size > 0 then masks[0] else 0
+    let m1 = if size > 1 then masks[1] else 0
+    let m2 = if size > 2 then masks[2] else 0
+    let m3 = if size > 3 then masks[3] else 0
+    let m4 = if size > 4 then masks[4] else 0
+    let m5 = if size > 5 then masks[5] else 0
+    let m6 = if size > 6 then masks[6] else 0
+    let m7 = if size > 7 then masks[7] else 0
     LiteralPlan {
         needle: copy needle,
+        masks: masks,
+        shifts2: shifts2,
+        md2: md2,
         icase: icase,
         rare_off: best_off,
         rare_byte: rare_byte,
@@ -175,11 +279,168 @@ pub fn plan_new(needle: List[byte], icase: bool) -> LiteralPlan {
         check_off: check_off,
         check_byte: needle[check_off],
         check_bit: if icase then case_bit(cu) else 0,
+        b0: if size > 0 then needle[0] else 0 as byte,
+        b1: if size > 1 then needle[1] else 0 as byte,
+        b2: if size > 2 then needle[2] else 0 as byte,
+        b3: if size > 3 then needle[3] else 0 as byte,
+        b4: if size > 4 then needle[4] else 0 as byte,
+        b5: if size > 5 then needle[5] else 0 as byte,
+        b6: if size > 6 then needle[6] else 0 as byte,
+        b7: if size > 7 then needle[7] else 0 as byte,
+        m0: m0,
+        m1: m1,
+        m2: m2,
+        m3: m3,
+        m4: m4,
+        m5: m5,
+        m6: m6,
+        m7: m7,
     }
 }
 
-/// Find the next occurrence of plan.needle in [from, hi) using vector bytes_find.
-/// `cur` caches monotonic case-insensitive cursors for the current buffer.
+/// Verify whether `buf[at .. at + plan.needle.len]` matches `plan.needle`.
+pub fn match_at(buf: List[byte], at: int, plan: LiteralPlan) -> bool {
+    let size = plan.needle.len
+    if !plan.icase {
+        match size {
+            1 => { return buf[at] == plan.b0 },
+            2 => { return buf[at] == plan.b0 && buf[at + 1] == plan.b1 },
+            3 => { return buf[at] == plan.b0 && buf[at + 1] == plan.b1 && buf[at + 2] == plan.b2 },
+            4 => {
+                return buf[at] == plan.b0 &&
+                    buf[at + 1] == plan.b1 &&
+                    buf[at + 2] == plan.b2 &&
+                    buf[at + 3] == plan.b3
+            },
+            5 => {
+                return buf[at] == plan.b0 &&
+                    buf[at + 1] == plan.b1 &&
+                    buf[at + 2] == plan.b2 &&
+                    buf[at + 3] == plan.b3 &&
+                    buf[at + 4] == plan.b4
+            },
+            6 => {
+                return buf[at] == plan.b0 &&
+                    buf[at + 1] == plan.b1 &&
+                    buf[at + 2] == plan.b2 &&
+                    buf[at + 3] == plan.b3 &&
+                    buf[at + 4] == plan.b4 &&
+                    buf[at + 5] == plan.b5
+            },
+            7 => {
+                return buf[at] == plan.b0 &&
+                    buf[at + 1] == plan.b1 &&
+                    buf[at + 2] == plan.b2 &&
+                    buf[at + 3] == plan.b3 &&
+                    buf[at + 4] == plan.b4 &&
+                    buf[at + 5] == plan.b5 &&
+                    buf[at + 6] == plan.b6
+            },
+            8 => {
+                return buf[at] == plan.b0 &&
+                    buf[at + 1] == plan.b1 &&
+                    buf[at + 2] == plan.b2 &&
+                    buf[at + 3] == plan.b3 &&
+                    buf[at + 4] == plan.b4 &&
+                    buf[at + 5] == plan.b5 &&
+                    buf[at + 6] == plan.b6 &&
+                    buf[at + 7] == plan.b7
+            },
+            _ => {
+                var i = 0
+                while i < size {
+                    if buf[at + i] != plan.needle[i] { return false }
+                    i += 1
+                }
+                return true
+            },
+        }
+    }
+    match size {
+        1 => { return buf[at] as int | plan.m0 == plan.b0 as int },
+        2 => {
+            return buf[at] as int | plan.m0 == plan.b0 as int &&
+                buf[at + 1] as int | plan.m1 == plan.b1 as int
+        },
+        3 => {
+            return buf[at] as int | plan.m0 == plan.b0 as int &&
+                buf[at + 1] as int | plan.m1 == plan.b1 as int &&
+                buf[at + 2] as int | plan.m2 == plan.b2 as int
+        },
+        4 => {
+            return buf[at] as int | plan.m0 == plan.b0 as int &&
+                buf[at + 1] as int | plan.m1 == plan.b1 as int &&
+                buf[at + 2] as int | plan.m2 == plan.b2 as int &&
+                buf[at + 3] as int | plan.m3 == plan.b3 as int
+        },
+        5 => {
+            return buf[at] as int | plan.m0 == plan.b0 as int &&
+                buf[at + 1] as int | plan.m1 == plan.b1 as int &&
+                buf[at + 2] as int | plan.m2 == plan.b2 as int &&
+                buf[at + 3] as int | plan.m3 == plan.b3 as int &&
+                buf[at + 4] as int | plan.m4 == plan.b4 as int
+        },
+        6 => {
+            return buf[at] as int | plan.m0 == plan.b0 as int &&
+                buf[at + 1] as int | plan.m1 == plan.b1 as int &&
+                buf[at + 2] as int | plan.m2 == plan.b2 as int &&
+                buf[at + 3] as int | plan.m3 == plan.b3 as int &&
+                buf[at + 4] as int | plan.m4 == plan.b4 as int &&
+                buf[at + 5] as int | plan.m5 == plan.b5 as int
+        },
+        7 => {
+            return buf[at] as int | plan.m0 == plan.b0 as int &&
+                buf[at + 1] as int | plan.m1 == plan.b1 as int &&
+                buf[at + 2] as int | plan.m2 == plan.b2 as int &&
+                buf[at + 3] as int | plan.m3 == plan.b3 as int &&
+                buf[at + 4] as int | plan.m4 == plan.b4 as int &&
+                buf[at + 5] as int | plan.m5 == plan.b5 as int &&
+                buf[at + 6] as int | plan.m6 == plan.b6 as int
+        },
+        8 => {
+            return buf[at] as int | plan.m0 == plan.b0 as int &&
+                buf[at + 1] as int | plan.m1 == plan.b1 as int &&
+                buf[at + 2] as int | plan.m2 == plan.b2 as int &&
+                buf[at + 3] as int | plan.m3 == plan.b3 as int &&
+                buf[at + 4] as int | plan.m4 == plan.b4 as int &&
+                buf[at + 5] as int | plan.m5 == plan.b5 as int &&
+                buf[at + 6] as int | plan.m6 == plan.b6 as int &&
+                buf[at + 7] as int | plan.m7 == plan.b7 as int
+        },
+        _ => {
+            var i = 0
+            while i < size {
+                if buf[at + i] as int | plan.masks[i] != plan.needle[i] as int { return false }
+                i += 1
+            }
+            return true
+        },
+    }
+}
+
+fn find_shifts2(buf: List[byte], from: int, hi: int, plan: LiteralPlan) -> int {
+    let size = plan.needle.len
+    let tail = size - 1
+    if from < 0 || hi > buf.len || plan.shifts2.len < 1024 { return -1 }
+    var at = from + tail
+    let md2 = plan.md2
+    while at < hi {
+        // Call-free inner skip loop so LLVM hoists buf and shifts2 pointers/lengths.
+        var k = plan.shifts2[(buf[at - 1] as int & 31) << 5 | buf[at] as int & 31] as int
+        while k != 0 {
+            at += k
+            if at >= hi { return -1 }
+            k = plan.shifts2[(buf[at - 1] as int & 31) << 5 | buf[at] as int & 31] as int
+        }
+        let s = at - tail
+        if match_at(buf, s, plan) { return s }
+        at += md2
+    }
+    -1
+}
+
+/// Find the next occurrence of plan.needle in [from, hi).
+/// Adapts from vector rare-byte scanning to 2-byte shifts2 when rare_byte is frequent.
 pub fn find_plan(
     buf: List[byte],
     from: int,
@@ -189,10 +450,13 @@ pub fn find_plan(
 ) -> int {
     let size = plan.needle.len
     if size == 0 { return -1 }
+    if cur.use_ufast && size >= 2 { return find_shifts2(buf, from, hi, plan) }
     let roff = plan.rare_off
     let end_pos = hi - size + roff + 1
     var search = from + roff
     if search >= end_pos { return -1 }
+    let probe_limit = if size >= 3 then 4 else 8
+    let switch_dist = if size >= 3 then 4 * 128 else 8 * 48
     if !plan.icase {
         let rbyte = plan.rare_byte
         let coff = plan.check_off
@@ -202,12 +466,19 @@ pub fn find_plan(
             if hit >= end_pos { return -1 }
             let at = hit - roff
             if size == 1 { return at }
-            if buf[at + coff] == cbyte {
-                var i = 0
-                while i < size && buf[at + i] == plan.needle[i] { i += 1 }
-                if i == size { return at }
+            if cur.start_pos < 0 { cur.start_pos = from }
+            cur.probes += 1
+            if buf[at + coff] == cbyte && match_at(buf, at, plan) {
+                if cur.probes == probe_limit && at - cur.start_pos < switch_dist {
+                    cur.use_ufast = true
+                }
+                return at
             }
             search = hit + 1
+            if cur.probes == probe_limit && at - cur.start_pos < switch_dist {
+                cur.use_ufast = true
+                return find_shifts2(buf, search - roff, hi, plan)
+            }
         }
         return -1
     }
@@ -221,16 +492,19 @@ pub fn find_plan(
             if hit >= end_pos { return -1 }
             let at = hit - roff
             if size == 1 { return at }
-            if buf[at + coff] as int | cbit == cbyte {
-                var i = 0
-                while i < size {
-                    let u = plan.needle[i] as int
-                    if buf[at + i] as int | case_bit(u) != u { break }
-                    i += 1
+            if cur.start_pos < 0 { cur.start_pos = from }
+            cur.probes += 1
+            if buf[at + coff] as int | cbit == cbyte && match_at(buf, at, plan) {
+                if cur.probes == probe_limit && at - cur.start_pos < switch_dist {
+                    cur.use_ufast = true
                 }
-                if i == size { return at }
+                return at
             }
             search = hit + 1
+            if cur.probes == probe_limit && at - cur.start_pos < switch_dist {
+                cur.use_ufast = true
+                return find_shifts2(buf, search - roff, hi, plan)
+            }
         }
         return -1
     }
@@ -243,18 +517,509 @@ pub fn find_plan(
         if hit >= end_pos { return -1 }
         let at = hit - roff
         if size == 1 { return at }
-        if buf[at + coff] as int | cbit == cbyte {
-            var i = 0
-            while i < size {
-                let u = plan.needle[i] as int
-                if buf[at + i] as int | case_bit(u) != u { break }
-                i += 1
+        if cur.start_pos < 0 { cur.start_pos = from }
+        cur.probes += 1
+        if buf[at + coff] as int | cbit == cbyte && match_at(buf, at, plan) {
+            if cur.probes == probe_limit && at - cur.start_pos < switch_dist {
+                cur.use_ufast = true
             }
-            if i == size { return at }
+            return at
         }
         search = hit + 1
+        if cur.probes == probe_limit && at - cur.start_pos < switch_dist {
+            cur.use_ufast = true
+            return find_shifts2(buf, search - roff, hi, plan)
+        }
     }
     -1
+}
+
+/// Find the next C-locale whole-word occurrence of plan.needle in [from, hi).
+/// `lo_bound` is the start of the current record block (`used == 0`, so a line start).
+pub fn find_word_plan(
+    buf: List[byte],
+    from: int,
+    hi: int,
+    lo_bound: int,
+    plan: LiteralPlan,
+    mut cur: ChunkCursor,
+) -> int {
+    let size = plan.needle.len
+    var pos = from
+    while pos + size <= hi {
+        let hit = find_plan(buf, pos, hi, plan, mut cur)
+        if hit < 0 { return -1 }
+        if (hit == lo_bound || !is_word_byte(buf[hit - 1])) &&
+            (hit + size == hi || !is_word_byte(buf[hit + size])) {
+            return hit
+        }
+        pos = hit + 1
+    }
+    -1
+}
+
+fn find_line_end(buf: List[byte], from: int, last: int, term: byte) -> int {
+    var end = from
+    if buf[end] == term { return end }
+    var lim = end + 16
+    if lim > last { lim = last }
+    while end < lim && buf[end] != term { end += 1 }
+    if buf[end] == term { return end }
+    bytes_find(buf, term, end) else last
+}
+
+// Probe rare-byte density at the start of [pos, hi):
+//  -1: rare byte absent in [pos, hi) (0 matches possible in chunk)
+//   1: rare byte occurred 4 times within 512 bytes (use parallel shifts2)
+//   0: rare byte is rare (stay in SIMD bytes_find)
+fn probe_rare_dense(buf: List[byte], pos: int, hi: int, plan: LiteralPlan) -> int {
+    let size = plan.needle.len
+    if size < 2 { return 0 }
+    let roff = plan.rare_off
+    let end_pos = hi - size + roff + 1
+    let p = pos + roff
+    if p >= end_pos { return -1 }
+    let window = if size >= 3 then 512 else 192
+    if !plan.icase || plan.rare_byte == plan.rare_alt {
+        let rb = plan.rare_byte
+        let h1 = bytes_find(buf, rb, p) else { return -1 }
+        if h1 >= end_pos { return -1 }
+        if h1 - p >= window { return 0 }
+        let h2 = bytes_find(buf, rb, h1 + 1) else { return 0 }
+        if h2 - p >= window { return 0 }
+        let h3 = bytes_find(buf, rb, h2 + 1) else { return 0 }
+        if h3 - p >= window { return 0 }
+        let h4 = bytes_find(buf, rb, h3 + 1) else { return 0 }
+        return if h4 - p < window then 1 else 0
+    }
+    let rlo = plan.rare_byte
+    let rhi = plan.rare_alt
+    var nlo = bytes_find(buf, rlo, p) else buf.len
+    var nhi = bytes_find(buf, rhi, p) else buf.len
+    var h = if nlo < nhi then nlo else nhi
+    if h >= end_pos { return -1 }
+    if h - p >= window { return 0 }
+    var count = 1
+    while count < 4 {
+        let s = h + 1
+        if nlo < s { nlo = bytes_find(buf, rlo, s) else buf.len }
+        if nhi < s { nhi = bytes_find(buf, rhi, s) else buf.len }
+        h = if nlo < nhi then nlo else nhi
+        if h >= end_pos || h - p >= window { return 0 }
+        count += 1
+    }
+    1
+}
+
+fn count_shifts2_range(
+    buf: List[byte],
+    from: int,
+    lo: int,
+    hi: int,
+    bound: int,
+    term: byte,
+    plan: LiteralPlan,
+    mode: int,
+    limit_rem: int,
+) -> CountResult {
+    let size = plan.needle.len
+    let tail = size - 1
+    let md2 = plan.md2
+    var at = from + tail
+    var matched: int = 0
+    var last_end = lo
+    while at < hi {
+        // Call-free inner skip loop keeps buf and shifts2 headers in registers.
+        var k = plan.shifts2[(buf[at - 1] as int & 31) << 5 | buf[at] as int & 31] as int
+        while k != 0 {
+            at += k
+            if at >= hi { return CountResult { matched: matched, last_end: last_end } }
+            k = plan.shifts2[(buf[at - 1] as int & 31) << 5 | buf[at] as int & 31] as int
+        }
+        let s = at - tail
+        if match_at(buf, s, plan) {
+            if mode == 2 {
+                matched += 1
+                last_end = at
+                if matched >= limit_rem {
+                    return CountResult { matched: matched, last_end: last_end }
+                }
+                at += tail
+            } else if mode == 3 &&
+                !((s == lo || !is_word_byte(buf[s - 1])) && !is_word_byte(buf[at + 1])) {
+                at += md2
+            } else {
+                matched += 1
+                var e = at + 1
+                if buf[e] != term { e = find_line_end(buf, e, bound, term) }
+                last_end = e
+                if matched >= limit_rem {
+                    return CountResult { matched: matched, last_end: last_end }
+                }
+                at = e + 1 + tail
+            }
+        } else {
+            at += md2
+        }
+    }
+    CountResult { matched: matched, last_end: last_end }
+}
+
+fn count_shifts2_3way_exact_sub(
+    buf: List[byte],
+    pos: int,
+    q1: int,
+    q2: int,
+    last: int,
+    term: byte,
+    plan: LiteralPlan,
+) -> int {
+    let size = plan.needle.len
+    let tail = size - 1
+    let md2 = plan.md2
+    var a0 = pos + tail
+    var a1 = q1 + 1 + tail
+    var a2 = q2 + 1 + tail
+    var matched: int = 0
+    while a0 < q1 && a1 < q2 && a2 < last {
+        // Call-free 3-way skip loop: all 3 cursors, bounds, and slice headers stay in registers.
+        var k0 = plan.shifts2[(buf[a0 - 1] as int & 31) << 5 | buf[a0] as int & 31] as int
+        var k1 = plan.shifts2[(buf[a1 - 1] as int & 31) << 5 | buf[a1] as int & 31] as int
+        var k2 = plan.shifts2[(buf[a2 - 1] as int & 31) << 5 | buf[a2] as int & 31] as int
+        while k0 != 0 && k1 != 0 && k2 != 0 {
+            a0 += k0
+            a1 += k1
+            a2 += k2
+            if a0 >= q1 || a1 >= q2 || a2 >= last { break }
+            k0 = plan.shifts2[(buf[a0 - 1] as int & 31) << 5 | buf[a0] as int & 31] as int
+            k1 = plan.shifts2[(buf[a1 - 1] as int & 31) << 5 | buf[a1] as int & 31] as int
+            k2 = plan.shifts2[(buf[a2 - 1] as int & 31) << 5 | buf[a2] as int & 31] as int
+        }
+        if a0 >= q1 || a1 >= q2 || a2 >= last { break }
+        if k0 == 0 {
+            if match_at(buf, a0 - tail, plan) {
+                matched += 1
+                var e = a0 + 1
+                if buf[e] != term { e = find_line_end(buf, e, q1, term) }
+                a0 = e + 1 + tail
+            } else {
+                a0 += md2
+            }
+        } else {
+            a0 += k0
+        }
+        if k1 == 0 {
+            if match_at(buf, a1 - tail, plan) {
+                matched += 1
+                var e = a1 + 1
+                if buf[e] != term { e = find_line_end(buf, e, q2, term) }
+                a1 = e + 1 + tail
+            } else {
+                a1 += md2
+            }
+        } else {
+            a1 += k1
+        }
+        if k2 == 0 {
+            if match_at(buf, a2 - tail, plan) {
+                matched += 1
+                var e = a2 + 1
+                if buf[e] != term { e = find_line_end(buf, e, last, term) }
+                a2 = e + 1 + tail
+            } else {
+                a2 += md2
+            }
+        } else {
+            a2 += k2
+        }
+    }
+    if a0 < q1 {
+        matched += count_shifts2_range(
+            buf,
+            a0 - tail,
+            pos,
+            q1,
+            q1,
+            term,
+            plan,
+            1,
+            buf.len + 1,
+        ).matched
+    }
+    if a1 < q2 {
+        matched += count_shifts2_range(
+            buf,
+            a1 - tail,
+            q1 + 1,
+            q2,
+            q2,
+            term,
+            plan,
+            1,
+            buf.len + 1,
+        ).matched
+    }
+    if a2 < last {
+        matched += count_shifts2_range(
+            buf,
+            a2 - tail,
+            q2 + 1,
+            last,
+            last,
+            term,
+            plan,
+            1,
+            buf.len + 1,
+        ).matched
+    }
+    matched
+}
+
+fn count_shifts2_3way(
+    buf: List[byte],
+    pos: int,
+    lo: int,
+    last: int,
+    term: byte,
+    plan: LiteralPlan,
+    mode: int,
+) -> int {
+    let span = last - pos
+    let q1 = bytes_find(buf, term, pos + span / 3) else last
+    let q2 = bytes_find(buf, term, pos + span / 3 * 2) else last
+    if q1 >= q2 || q2 >= last {
+        let hi = if mode == 2 then last + 1 else last
+        return count_shifts2_range(buf, pos, lo, hi, last, term, plan, mode, buf.len + 1).matched
+    }
+    if mode == 1 {
+        return count_shifts2_3way_exact_sub(buf, pos, q1, q2, last, term, plan)
+    }
+    let size = plan.needle.len
+    let tail = size - 1
+    let md2 = plan.md2
+    var a0 = pos + tail
+    var a1 = (if mode == 2 then q1 else q1 + 1) + tail
+    var a2 = (if mode == 2 then q2 else q2 + 1) + tail
+    let hi0 = if mode == 2 then q1 + 1 else q1
+    let hi1 = if mode == 2 then q2 + 1 else q2
+    let hi2 = if mode == 2 then last + 1 else last
+    var matched: int = 0
+    while a0 < hi0 && a1 < hi1 && a2 < hi2 {
+        // Call-free 3-way skip loop: all 3 cursors, bounds, and slice headers fit in registers.
+        var k0 = plan.shifts2[(buf[a0 - 1] as int & 31) << 5 | buf[a0] as int & 31] as int
+        var k1 = plan.shifts2[(buf[a1 - 1] as int & 31) << 5 | buf[a1] as int & 31] as int
+        var k2 = plan.shifts2[(buf[a2 - 1] as int & 31) << 5 | buf[a2] as int & 31] as int
+        while k0 != 0 && k1 != 0 && k2 != 0 {
+            a0 += k0
+            a1 += k1
+            a2 += k2
+            if a0 >= hi0 || a1 >= hi1 || a2 >= hi2 { break }
+            k0 = plan.shifts2[(buf[a0 - 1] as int & 31) << 5 | buf[a0] as int & 31] as int
+            k1 = plan.shifts2[(buf[a1 - 1] as int & 31) << 5 | buf[a1] as int & 31] as int
+            k2 = plan.shifts2[(buf[a2 - 1] as int & 31) << 5 | buf[a2] as int & 31] as int
+        }
+        if a0 >= hi0 || a1 >= hi1 || a2 >= hi2 { break }
+        if k0 == 0 {
+            let s = a0 - tail
+            if match_at(buf, s, plan) {
+                if mode == 2 {
+                    matched += 1
+                    a0 += tail
+                } else if mode == 3 &&
+                    !((s == lo || !is_word_byte(buf[s - 1])) && !is_word_byte(buf[a0 + 1])) {
+                    a0 += md2
+                } else {
+                    matched += 1
+                    var e = a0 + 1
+                    if buf[e] != term { e = find_line_end(buf, e, q1, term) }
+                    a0 = e + 1 + tail
+                }
+            } else {
+                a0 += md2
+            }
+        } else {
+            a0 += k0
+        }
+        if k1 == 0 {
+            let s = a1 - tail
+            if match_at(buf, s, plan) {
+                if mode == 2 {
+                    matched += 1
+                    a1 += tail
+                } else if mode == 3 &&
+                    !((s == q1 + 1 || !is_word_byte(buf[s - 1])) && !is_word_byte(buf[a1 + 1])) {
+                    a1 += md2
+                } else {
+                    matched += 1
+                    var e = a1 + 1
+                    if buf[e] != term { e = find_line_end(buf, e, q2, term) }
+                    a1 = e + 1 + tail
+                }
+            } else {
+                a1 += md2
+            }
+        } else {
+            a1 += k1
+        }
+        if k2 == 0 {
+            let s = a2 - tail
+            if match_at(buf, s, plan) {
+                if mode == 2 {
+                    matched += 1
+                    a2 += tail
+                } else if mode == 3 &&
+                    !((s == q2 + 1 || !is_word_byte(buf[s - 1])) && !is_word_byte(buf[a2 + 1])) {
+                    a2 += md2
+                } else {
+                    matched += 1
+                    var e = a2 + 1
+                    if buf[e] != term { e = find_line_end(buf, e, last, term) }
+                    a2 = e + 1 + tail
+                }
+            } else {
+                a2 += md2
+            }
+        } else {
+            a2 += k2
+        }
+    }
+    if a0 < hi0 {
+        matched += count_shifts2_range(
+            buf,
+            a0 - tail,
+            lo,
+            hi0,
+            q1,
+            term,
+            plan,
+            mode,
+            buf.len + 1,
+        ).matched
+    }
+    if a1 < hi1 {
+        matched += count_shifts2_range(
+            buf,
+            a1 - tail,
+            q1 + 1,
+            hi1,
+            q2,
+            term,
+            plan,
+            mode,
+            buf.len + 1,
+        ).matched
+    }
+    if a2 < hi2 {
+        matched += count_shifts2_range(
+            buf,
+            a2 - tail,
+            q2 + 1,
+            hi2,
+            last,
+            term,
+            plan,
+            mode,
+            buf.len + 1,
+        ).matched
+    }
+    matched
+}
+
+/// Count matching lines in `buf[lo .. last]` (with `buf[last] == term` and `lo` at a line start)
+/// in one tight loop without per-line calls into the matcher.
+/// `mode`: 1 = exact substring, 2 = exact whole line (-x), 3 = exact C-locale word (-w).
+pub fn count_lines_plan(
+    buf: List[byte],
+    lo: int,
+    last: int,
+    term: byte,
+    plan: LiteralPlan,
+    whole_plan: LiteralPlan,
+    mode: int,
+    limit_rem: int,
+) -> CountResult {
+    if limit_rem <= 0 || lo > last || last >= buf.len {
+        return CountResult { matched: 0, last_end: lo }
+    }
+    var matched: int = 0
+    var last_end = lo
+    if mode == 2 {
+        let nlen = plan.needle.len
+        var pos = lo
+        if lo + nlen <= last && buf[lo + nlen] == term && match_at(buf, lo, plan) {
+            matched += 1
+            last_end = lo + nlen
+            if matched >= limit_rem { return CountResult { matched: matched, last_end: last_end } }
+            pos = lo + nlen
+        }
+        let hi = last + 1
+        let wsize = whole_plan.needle.len
+        let wtail = wsize - 1
+        if limit_rem - matched > last - pos + 1 &&
+            last - pos >= 2048 &&
+            whole_plan.shifts2.len >= 1024 {
+            let density = probe_rare_dense(buf, pos, hi, whole_plan)
+            if density < 0 { return CountResult { matched: matched, last_end: last_end } }
+            if density > 0 {
+                matched += count_shifts2_3way(buf, pos, lo, last, term, whole_plan, 2)
+                return CountResult { matched: matched, last_end: last_end }
+            }
+        }
+        var cur = cursor_new()
+        while pos + wsize <= hi && !cur.use_ufast {
+            let hit = find_plan(buf, pos, hi, whole_plan, mut cur)
+            if hit < 0 { return CountResult { matched: matched, last_end: last_end } }
+            matched += 1
+            last_end = hit + wtail
+            if matched >= limit_rem { return CountResult { matched: matched, last_end: last_end } }
+            pos = last_end
+        }
+        if cur.use_ufast && whole_plan.shifts2.len >= 1024 {
+            let r = count_shifts2_range(
+                buf,
+                pos,
+                lo,
+                hi,
+                last,
+                term,
+                whole_plan,
+                2,
+                limit_rem - matched,
+            )
+            return CountResult { matched: matched + r.matched, last_end: r.last_end }
+        }
+        return CountResult { matched: matched, last_end: last_end }
+    }
+
+    let size = plan.needle.len
+    if size == 0 { return CountResult { matched: 0, last_end: lo } }
+    var pos = lo
+    if limit_rem > last - pos + 1 && last - pos >= 2048 && size >= 2 && plan.shifts2.len >= 1024 {
+        let density = probe_rare_dense(buf, pos, last, plan)
+        if density < 0 { return CountResult { matched: 0, last_end: lo } }
+        if density > 0 {
+            matched = count_shifts2_3way(buf, pos, lo, last, term, plan, mode)
+            return CountResult { matched: matched, last_end: last_end }
+        }
+    }
+    var cur = cursor_new()
+    while pos + size <= last && !cur.use_ufast {
+        let hit = if mode == 3 {
+            find_word_plan(buf, pos, last, lo, plan, mut cur)
+        } else {
+            find_plan(buf, pos, last, plan, mut cur)
+        }
+        if hit < 0 { return CountResult { matched: matched, last_end: last_end } }
+        matched += 1
+        last_end = find_line_end(buf, hit + size, last, term)
+        if matched >= limit_rem { return CountResult { matched: matched, last_end: last_end } }
+        pos = last_end + 1
+    }
+    if cur.use_ufast && size >= 2 && plan.shifts2.len >= 1024 {
+        let r = count_shifts2_range(buf, pos, lo, last, last, term, plan, mode, limit_rem - matched)
+        return CountResult { matched: matched + r.matched, last_end: r.last_end }
+    }
+    CountResult { matched: matched, last_end: last_end }
 }
 
 /// Like find_literal, for a nonempty lowercase ASCII-folded needle and its
