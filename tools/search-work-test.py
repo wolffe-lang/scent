@@ -306,6 +306,38 @@ def main():
             ok = spans <= limit
             failed += not ok
             print(f'{"PASS" if ok else "FAIL"} search-{name} next-spans={spans} at-most={limit}', flush=True)
+
+        # 4 KiB bijective 2-byte shift table: non-letter bigrams like ",%" must not
+        # hash-collide with letter bigram "le" in "needle" and trigger match_at checks.
+        col_src = tmp / 'col-probe' / 'src'
+        shutil.copytree(ROOT / 'src', col_src)
+        col_bpath = col_src / 'bytefind/bytefind.lu'
+        col_btext = col_bpath.read_text(encoding='utf-8')
+        ma_old = 'pub fn match_at(buf: List[byte], at: int, plan: LiteralPlan) -> bool {\n'
+        if col_btext.count(ma_old) != 1:
+            raise ValueError('search-work: need one match_at probe site in bytefind.lu')
+        col_bpath.write_text(col_btext.replace(ma_old, ma_old + '    eprint("match_at")\n', 1), encoding='utf-8')
+        col_exe = tmp / 'col-probe' / 'probe'
+        subprocess.run([os.environ['WOLF'], 'build', '--deny-warnings', 'src/scent.lu', '-o', col_exe],
+                       cwd=tmp / 'col-probe', check=True)
+        col_path = tmp / 'bigram-collision'
+        col_path.write_bytes(b'dd,%,%,%,%,%,%,%,%,%,%,%,%,%,%,%\n' * 3000)
+        for name, args in [
+                ('shifts2-bigram-exact', ['-c', 'needle']),
+                ('shifts2-bigram-icase', ['-c', '-i', 'needle'])]:
+            runs = {}
+            for engine in ('auto', 'vm'):
+                env = dict(os.environ, LC_ALL='C', SCENT_MATCH_ENGINE=engine)
+                runs[engine] = subprocess.run([col_exe, *args, col_path], env=env,
+                                              stdin=subprocess.DEVNULL, capture_output=True)
+                if runs[engine].returncode not in (0, 1):
+                    raise ValueError((name, engine, runs[engine].returncode, runs[engine].stderr[:200]))
+            if runs['auto'].returncode != runs['vm'].returncode or runs['auto'].stdout != runs['vm'].stdout:
+                raise ValueError(f'search-work: {name} auto vs vm stdout differ')
+            ma_calls = runs['auto'].stderr.count(b'match_at\n')
+            ok = ma_calls == 0
+            failed += not ok
+            print(f'{"PASS" if ok else "FAIL"} {name} match_at={ma_calls} (max 0)', flush=True)
     return int(failed != 0)
 
 
