@@ -317,6 +317,12 @@ def main():
         if col_btext.count(ma_old) != 1:
             raise ValueError('search-work: need one match_at probe site in bytefind.lu')
         col_bpath.write_text(col_btext.replace(ma_old, ma_old + '    eprint("match_at")\n', 1), encoding='utf-8')
+        col_fpath = col_src / 'fixed/fixed.lu'
+        col_ftext = col_fpath.read_text(encoding='utf-8')
+        kmp_old = 'var fail = List[int]()\n'
+        if col_ftext.count(kmp_old) != 1:
+            raise ValueError('search-work: need one KMP fail probe site in fixed.lu')
+        col_fpath.write_text(col_ftext.replace(kmp_old, 'eprint("kmp_fail")\n        ' + kmp_old, 1), encoding='utf-8')
         col_exe = tmp / 'col-probe' / 'probe'
         subprocess.run([os.environ['WOLF'], 'build', '--deny-warnings', 'src/scent.lu', '-o', col_exe],
                        cwd=tmp / 'col-probe', check=True)
@@ -338,6 +344,18 @@ def main():
             ok = ma_calls == 0
             failed += not ok
             print(f'{"PASS" if ok else "FAIL"} {name} match_at={ma_calls} (max 0)', flush=True)
+
+        # Lazy KMP failure tables: -F -c -f patterns1000 handled by chunk scan must not
+        # eagerly allocate 1,000 KMP failure tables at compile time.
+        kmp_run = subprocess.run([col_exe, '-F', '-c', '-f', str(pats1000_path), dense_path],
+                                 env=dict(os.environ, LC_ALL='C', SCENT_MATCH_ENGINE='auto'),
+                                 stdin=subprocess.DEVNULL, capture_output=True)
+        if kmp_run.returncode != 0:
+            raise ValueError(('lazy-kmp-tables', kmp_run.returncode, kmp_run.stderr[:200]))
+        kmp_fails = kmp_run.stderr.count(b'kmp_fail\n')
+        ok = kmp_fails == 0
+        failed += not ok
+        print(f'{"PASS" if ok else "FAIL"} lazy-kmp-tables kmp_fails={kmp_fails} (max 0)', flush=True)
     return int(failed != 0)
 
 
