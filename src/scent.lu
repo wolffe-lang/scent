@@ -69,107 +69,124 @@ fn run(initial: opts.Options) -> int {
         return 0
     }
     if o.not_yet != "" { eprint("{opts.program()}: not yet implemented: {o.not_yet}"); return 2 }
-    var patterns = List[List[byte]]()
-    var source_names = List[str]()
-    var source_lines = List[int]()
-    for source in o.sources {
-        let first = patterns.len
-        if !source.file {
-            add_patterns(mut patterns, source.text.bytes(), true)
-        } else {
-            let fd = input(source.text) else |_| {
-                eprint("{opts.program()}: {source.text}: {os_error_text(os_error())}")
-                return 2
-            }
-            var all = List[byte]()
-            loop {
-                let chunk = fs_read_chunk(fd, 65536) else |e| match e {
-                    eof => { break },
-                    io => {
+    region pats {
+        var unique = List[List[byte]]()
+        var names = List[str]()
+        var lines = List[int]()
+        var load_failed = false
+        region scratch {
+            var patterns = List[List[byte]]()
+            var source_names = List[str]()
+            var source_lines = List[int]()
+            for source in o.sources {
+                let first = patterns.len
+                if !source.file {
+                    add_patterns(mut patterns, source.text.bytes(), true)
+                } else {
+                    let fd = input(source.text) else |_| {
                         eprint("{opts.program()}: {source.text}: {os_error_text(os_error())}")
-                        return 2
-                    },
+                        load_failed = true
+                        break
+                    }
+                    var all = List[byte]()
+                    var read_failed = false
+                    loop {
+                        let chunk = fs_read_chunk(fd, 65536) else |e| match e {
+                            eof => { break },
+                            io => {
+                                eprint(
+                                    "{opts.program()}: {source.text}: {os_error_text(os_error())}",
+                                )
+                                read_failed = true
+                                break
+                            },
+                        }
+                        for b in chunk { (mut all).push(b) }
+                    }
+                    if fd != 0 { fs_close(fd) else |_| {} }
+                    if read_failed { load_failed = true; break }
+                    add_patterns(mut patterns, all, false)
                 }
-                for b in chunk { (mut all).push(b) }
-            }
-            if fd != 0 { fs_close(fd) else |_| {} }
-            add_patterns(mut patterns, all, false)
-        }
-        var idx = first
-        while idx < patterns.len {
-            (mut source_names).push(if source.file then source.text else "")
-            (mut source_lines).push(idx - first + 1)
-            idx += 1
-        }
-    }
-    var unique = List[List[byte]]()
-    var names = List[str]()
-    var lines = List[int]()
-    var table_size = 16
-    while table_size < patterns.len * 2 { table_size *= 2 }
-    let mask = table_size - 1
-    var slots = List[int]()
-    var si = 0
-    while si < table_size { (mut slots).push(-1); si += 1 }
-    var pi = 0
-    while pi < patterns.len {
-        let plen = patterns[pi].len
-        var h = 2166136261 & 1073741823
-        var hi = 0
-        while hi < plen {
-            h = h * 31 + patterns[pi][hi] as int + 1 & 1073741823
-            hi += 1
-        }
-        var slot = h & mask
-        var duplicate = false
-        while slots[slot] >= 0 {
-            let idx = slots[slot]
-            if unique[idx].len == plen {
-                var equal = true
-                var bi = 0
-                while bi < plen {
-                    if unique[idx][bi] != patterns[pi][bi] { equal = false; break }
-                    bi += 1
+                var idx = first
+                while idx < patterns.len {
+                    (mut source_names).push(if source.file then source.text else "")
+                    (mut source_lines).push(idx - first + 1)
+                    idx += 1
                 }
-                if equal { duplicate = true; break }
             }
-            slot = slot + 1 & mask
+            if !load_failed {
+                var table_size = 16
+                while table_size < patterns.len * 2 { table_size *= 2 }
+                let mask = table_size - 1
+                var slots = List[int]()
+                var si = 0
+                while si < table_size { (mut slots).push(-1); si += 1 }
+                var pi = 0
+                while pi < patterns.len {
+                    let plen = patterns[pi].len
+                    var h = 2166136261 & 1073741823
+                    var hi = 0
+                    while hi < plen {
+                        h = h * 31 + patterns[pi][hi] as int + 1 & 1073741823
+                        hi += 1
+                    }
+                    var slot = h & mask
+                    var duplicate = false
+                    while slots[slot] >= 0 {
+                        let idx = slots[slot]
+                        if unique[idx].len == plen {
+                            var equal = true
+                            var bi = 0
+                            while bi < plen {
+                                if unique[idx][bi] != patterns[pi][bi] { equal = false; break }
+                                bi += 1
+                            }
+                            if equal { duplicate = true; break }
+                        }
+                        slot = slot + 1 & mask
+                    }
+                    if !duplicate {
+                        slots[slot] = unique.len
+                        in pats {
+                            (mut unique).push(copy patterns[pi])
+                            (mut names).push(copy source_names[pi])
+                            (mut lines).push(source_lines[pi])
+                        }
+                    }
+                    pi += 1
+                }
+            }
         }
-        if !duplicate {
-            slots[slot] = unique.len
-            (mut unique).push(copy patterns[pi])
-            (mut names).push(source_names[pi])
-            (mut lines).push(source_lines[pi])
+        if load_failed { return 2 }
+        if o.syntax == "P" {
+            eprint("{opts.program()}: Perl matching not supported in a --disable-perl-regexp build")
+            return 2
         }
-        pi += 1
-    }
-    if o.syntax == "P" {
-        eprint("{opts.program()}: Perl matching not supported in a --disable-perl-regexp build")
-        return 2
-    }
-    // No pattern can select a line. Unless the run inverts or lists the
-    // files without a match, it reads no file and selects nothing, before
-    // the colour settings are read (measured against GNU 3.12).
-    if unique.len == 0 && !o.invert && o.listing != 2 { return 1 }
-    o.colors = colors.configure(o.color_when, opts.program())
-    var diagnostics = re.diagnostics_new()
-    let re = matcher.compile(
-        unique,
-        o.syntax,
-        fixed.Flags {
-            ignore_case: o.ignore_case,
-            word: o.word,
-            whole: o.whole,
-            terminator: if o.zero then 0 as byte else 10 as byte,
-        },
-        o.utf8,
-        mut diagnostics,
-    ) else |_| {
+        // No pattern can select a line. Unless the run inverts or lists the
+        // files without a match, it reads no file and selects nothing, before
+        // the colour settings are read (measured against GNU 3.12).
+        if unique.len == 0 && !o.invert && o.listing != 2 { return 1 }
+        var o_run = copy o
+        o_run.colors = colors.configure(o_run.color_when, opts.program())
+        var diagnostics = re.diagnostics_new()
+        let re = matcher.compile(
+            unique,
+            o_run.syntax,
+            fixed.Flags {
+                ignore_case: o_run.ignore_case,
+                word: o_run.word,
+                whole: o_run.whole,
+                terminator: if o_run.zero then 0 as byte else 10 as byte,
+            },
+            o_run.utf8,
+            mut diagnostics,
+        ) else |_| {
+            emit_diagnostics(diagnostics, names, lines)
+            return 2
+        }
         emit_diagnostics(diagnostics, names, lines)
-        return 2
+        return walk.run(o_run, re)
     }
-    emit_diagnostics(diagnostics, names, lines)
-    walk.run(o, re)
 }
 
 fn main() -> int {

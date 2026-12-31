@@ -2445,12 +2445,12 @@ pub fn multi_plan_empty() -> MultiPlan {
     }
 }
 
-/// Build a 2-byte Wu-Manber plan for `patterns` (each len >= 2, lowercase ASCII if icase).
-pub fn multi_plan_new(patterns: List[List[byte]], icase: bool) -> MultiPlan {
-    if patterns.len < 2 { return multi_plan_empty() }
-    var min_len = patterns[0].len
-    for pat in patterns {
-        if pat.len < min_len { min_len = pat.len }
+/// Build a 2-byte Wu-Manber plan from a flat pattern byte pool and length list.
+pub fn multi_plan_from_flat(pool: List[byte], lens: List[int], icase: bool) -> MultiPlan {
+    if lens.len < 2 { return multi_plan_empty() }
+    var min_len = lens[0]
+    for plen in lens {
+        if plen < min_len { min_len = plen }
     }
     if min_len < 2 { return multi_plan_empty() }
     let max_shift = if min_len > 255 then 255 else min_len
@@ -2458,8 +2458,9 @@ pub fn multi_plan_new(patterns: List[List[byte]], icase: bool) -> MultiPlan {
     var i = 0
     while i < 1024 { (mut shifts).push(max_shift as byte); i += 1 }
     let s1 = (if min_len - 1 > 255 then 255 else min_len - 1) as byte
-    for pat in patterns {
-        let h0 = pat[0] as int & 31
+    var off = 0
+    for plen in lens {
+        let h0 = pool[off] as int & 31
         var p = 0
         while p < 32 {
             let slot = p << 5 | h0
@@ -2470,14 +2471,15 @@ pub fn multi_plan_new(patterns: List[List[byte]], icase: bool) -> MultiPlan {
         while j + 2 <= min_len {
             let d = min_len - 2 - j
             let sd = (if d > 255 then 255 else d) as byte
-            let idx = (pat[j] as int & 31) << 5 | pat[j + 1] as int & 31
+            let idx = (pool[off + j] as int & 31) << 5 | pool[off + j + 1] as int & 31
             if sd < shifts[idx] { shifts[idx] = sd }
             j += 1
         }
+        off += plen
     }
     var vhead = List[int]()
     i = 0
-    while i < 2048 { (mut vhead).push(-1); i += 1 }
+    while i < 1024 { (mut vhead).push(-1); i += 1 }
     var grp_pool = List[byte]()
     var grp_next = List[int]()
     var grp_phead = List[int]()
@@ -2485,19 +2487,20 @@ pub fn multi_plan_new(patterns: List[List[byte]], icase: bool) -> MultiPlan {
     var pat_off = List[int]()
     var pat_len = List[int]()
     var pat_next = List[int]()
-    for pat in patterns {
-        let vh = (pat[0] as int & 31) * 97 +
-            (pat[1] as int & 31) * 31 +
-            (pat[min_len - 2] as int & 31) * 7 +
-            (pat[min_len - 1] as int & 31) &
-            2047
+    off = 0
+    for plen in lens {
+        let vh = (pool[off] as int & 31) * 97 +
+            (pool[off + 1] as int & 31) * 31 +
+            (pool[off + min_len - 2] as int & 31) * 7 +
+            (pool[off + min_len - 1] as int & 31) &
+            1023
         var g = vhead[vh]
         while g >= 0 {
             let goff = g * min_len
             var same = true
             var k = 0
             while k < min_len {
-                if grp_pool[goff + k] != pat[k] { same = false; break }
+                if grp_pool[goff + k] != pool[off + k] { same = false; break }
                 k += 1
             }
             if same { break }
@@ -2506,22 +2509,23 @@ pub fn multi_plan_new(patterns: List[List[byte]], icase: bool) -> MultiPlan {
         if g < 0 {
             g = grp_next.len
             var k = 0
-            while k < min_len { (mut grp_pool).push(pat[k]); k += 1 }
+            while k < min_len { (mut grp_pool).push(pool[off + k]); k += 1 }
             (mut grp_next).push(vhead[vh])
             (mut grp_phead).push(-1)
             vhead[vh] = g
         }
-        // If this group already owns a min_len-byte pattern, any longer pattern with the
-        // same prefix is subsumed for boolean substring matching.
         let head_p = grp_phead[g]
-        if head_p >= 0 && pat_len[head_p] == min_len { continue }
-        let pidx = pat_len.len
-        let poff = pat_pool.len
-        for b in pat { (mut pat_pool).push(b) }
-        (mut pat_off).push(poff)
-        (mut pat_len).push(pat.len)
-        (mut pat_next).push(head_p)
-        grp_phead[g] = pidx
+        if !(head_p >= 0 && pat_len[head_p] == min_len) {
+            let pidx = pat_len.len
+            let poff = pat_pool.len
+            var k = min_len
+            while k < plen { (mut pat_pool).push(pool[off + k]); k += 1 }
+            (mut pat_off).push(poff)
+            (mut pat_len).push(plen)
+            (mut pat_next).push(head_p)
+            grp_phead[g] = pidx
+        }
+        off += plen
     }
     MultiPlan {
         active: true,
@@ -2541,13 +2545,13 @@ pub fn multi_plan_new(patterns: List[List[byte]], icase: bool) -> MultiPlan {
 
 fn multi_match_at(buf: List[byte], s: int, bound: int, mp: MultiPlan) -> bool {
     let m = mp.min_len
-    if mp.vhead.len != 2048 || s < 0 || s + m > bound { return false }
+    if mp.vhead.len != 1024 || s < 0 || s + m > bound { return false }
     let at = s + m - 1
     let vh = (buf[s] as int & 31) * 97 +
         (buf[s + 1] as int & 31) * 31 +
         (buf[at - 1] as int & 31) * 7 +
         (buf[at] as int & 31) &
-        2047
+        1023
     var g = mp.vhead[vh]
     if !mp.icase {
         while g >= 0 {
@@ -2562,7 +2566,7 @@ fn multi_match_at(buf: List[byte], s: int, bound: int, mp: MultiPlan) -> bool {
                     if s + plen <= bound {
                         let poff = mp.pat_off[p]
                         var j = m
-                        while j < plen && buf[s + j] == mp.pat_pool[poff + j] { j += 1 }
+                        while j < plen && buf[s + j] == mp.pat_pool[poff + j - m] { j += 1 }
                         if j == plen { return true }
                     }
                     p = mp.pat_next[p]
@@ -2592,7 +2596,7 @@ fn multi_match_at(buf: List[byte], s: int, bound: int, mp: MultiPlan) -> bool {
                     while j < plen {
                         var cb = buf[s + j] as int
                         if cb >= 65 && cb <= 90 { cb += 32 }
-                        if cb != mp.pat_pool[poff + j] as int { break }
+                        if cb != mp.pat_pool[poff + j - m] as int { break }
                         j += 1
                     }
                     if j == plen { return true }

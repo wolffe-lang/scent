@@ -433,8 +433,9 @@ pub fn plan_new(flags: opts.Options, re: matcher.Matcher) -> ScanPlan {
     var has_term = false
     for b in needle { if b == term { has_term = true } }
     if has_term { needle = List[byte]() }
-    let multi = if needle.len == 0 && accelerated {
-        bytefind.multi_plan_new(matcher.multi_literals(re), flags.ignore_case)
+    let multi = if needle.len == 0 && accelerated && re.multi_ok {
+        let (mpool, mlens) = matcher.multi_flat(re)
+        bytefind.multi_plan_from_flat(mpool, mlens, flags.ignore_case)
     } else {
         bytefind.multi_plan_empty()
     }

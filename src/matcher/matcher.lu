@@ -10,7 +10,7 @@ pub struct Matcher {
     literal: fixed.Matcher,
     regular: re.Regex,
     utf8_prefix: List[int],
-    multi_raw: List[List[byte]],
+    multi_ok: bool,
 }
 
 /// Reusable execution storage, allocated outside the line loop.
@@ -33,9 +33,10 @@ pub fn compile(
     utf8: bool,
     mut diagnostics: re.Diagnostics,
 ) -> Matcher ! {invalid} {
-    var multi_raw = List[List[byte]]()
+    var multi_ok = false
     if syntax == "F" && patterns.len >= 2 && !flags.word && !flags.whole {
         var ok = true
+        var valid = 0
         for pat in patterns {
             var has_term = false
             for b in pat { if b == flags.terminator { has_term = true; break } }
@@ -46,25 +47,23 @@ pub fn compile(
                 for b in pat { if b >= 128 as byte { non_ascii = true; break } }
                 if non_ascii { ok = false; break }
                 if flags.ignore_case {
-                    var units = List[int]()
-                    for b in pat { (mut units).push(b as int) }
-                    let run = re.ascii_run(units)
-                    if run.len != pat.len { ok = false; break }
-                    (mut multi_raw).push(run)
-                } else {
-                    (mut multi_raw).push(copy pat)
+                    // Reject ASCII letters that fold to non-ASCII in Unicode (k/K, s/S, i/I).
+                    var special = false
+                    for b in pat {
+                        let c = b as int
+                        if c == 73 || c == 105 || c == 75 || c == 107 || c == 83 || c == 115 {
+                            special = true
+                            break
+                        }
+                    }
+                    if special { ok = false; break }
                 }
-            } else if flags.ignore_case {
-                var low = List[byte]()
-                for b in pat { (mut low).push(fixed.folded(b, true)) }
-                (mut multi_raw).push(low)
-            } else {
-                (mut multi_raw).push(copy pat)
             }
+            valid += 1
         }
-        if !ok || multi_raw.len < 2 { multi_raw = List[List[byte]]() }
+        multi_ok = ok && valid >= 2
     }
-    let ascii_fixed_utf8 = syntax == "F" && utf8 && multi_raw.len >= 2
+    let ascii_fixed_utf8 = syntax == "F" && utf8 && multi_ok
     var regular_patterns = List[List[byte]]()
     if syntax == "F" && utf8 && !ascii_fixed_utf8 {
         for pattern in patterns {
@@ -94,8 +93,10 @@ pub fn compile(
     let empty = List[List[byte]]()
     let literal = if syntax == "F" && utf8 && !ascii_fixed_utf8 {
         fixed.compile_utf8(patterns, flags)
+    } else if syntax == "F" {
+        fixed.compile(patterns, flags)
     } else {
-        fixed.compile(if syntax == "F" then copy patterns else copy empty, flags)
+        fixed.compile(empty, flags)
     }
     let regular = re.compile(
         regular_patterns,
@@ -126,7 +127,7 @@ pub fn compile(
         literal: literal,
         regular: regular,
         utf8_prefix: prefix,
-        multi_raw: multi_raw,
+        multi_ok: multi_ok,
     }
 }
 
@@ -186,9 +187,21 @@ pub fn search_literal(compiled: Matcher) -> List[byte] {
     if run.len > 2 || run.len == 2 && compiled.utf8_prefix.len == 0 then run else List[byte]()
 }
 
-/// Byte-exact fixed literals for multi-pattern chunk Wu-Manber scanning, or empty.
-pub fn multi_literals(compiled: Matcher) -> List[List[byte]] {
-    copy compiled.multi_raw
+/// Byte-exact fixed literals packed into a flat byte pool + length list for chunk Wu-Manber.
+pub fn multi_flat(compiled: Matcher) -> (List[byte], List[int]) {
+    var pool = List[byte]()
+    var lens = List[int]()
+    if !compiled.multi_ok { return (pool, lens) }
+    let term = compiled.literal.flags.terminator
+    for p in compiled.literal.patterns {
+        var has_term = false
+        for b in p.bytes { if b == term { has_term = true; break } }
+        if !has_term {
+            for b in p.bytes { (mut pool).push(b) }
+            (mut lens).push(p.bytes.len)
+        }
+    }
+    (pool, lens)
 }
 
 fn filter_is_byte_mode(r: re.Regex, units: List[int]) -> bool {

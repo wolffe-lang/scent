@@ -4,10 +4,9 @@
 // KMP failure links are the standard prefix-function algorithm; no engine
 // implementation consulted. Many patterns: O(pattern_count * line_bytes).
 
-/// A folded literal and its KMP prefix links.
+/// A folded literal.
 pub struct Pattern {
     bytes: List[byte],
-    fail: List[int],
 }
 
 /// C-locale matching controls and input terminator.
@@ -39,6 +38,7 @@ pub struct Search {
 /// cached so a missing pattern is not rescanned for every emitted span.
 pub struct Workspace {
     searches: List[Search],
+    fails: List[List[int]],
     lo: int,
     hi: int,
     last_from: int,
@@ -74,23 +74,7 @@ pub fn compile(patterns: List[List[byte]], flags: Flags) -> Matcher {
         for b in raw {
             (mut bytes).push(folded(b, flags.ignore_case))
         }
-        var fail = List[int]()
-        var i: int = 0
-        while i < bytes.len {
-            var j: int = 0
-            if i > 0 {
-                j = fail[i - 1]
-                while j > 0 && bytes[i] != bytes[j] {
-                    j = fail[j - 1]
-                }
-                if bytes[i] == bytes[j] {
-                    j += 1
-                }
-            }
-            (mut fail).push(j)
-            i += 1
-        }
-        (mut compiled).push(Pattern { bytes: bytes, fail: fail })
+        (mut compiled).push(Pattern { bytes: bytes })
     }
     Matcher { patterns: compiled, flags: copy flags, trie: trie_compile(patterns, flags, false) }
 }
@@ -99,6 +83,7 @@ pub fn compile(patterns: List[List[byte]], flags: Flags) -> Matcher {
 pub fn workspace_new(re: Matcher) -> Workspace {
     Workspace {
         searches: List[Search](),
+        fails: List[List[int]](),
         lo: 0,
         hi: 0,
         last_from: 0,
@@ -120,6 +105,7 @@ fn candidate(re: Matcher, buf: List[byte], lo: int, hi: int, a: int, b: int) -> 
 fn seek_one(
     re: Matcher,
     pat: Pattern,
+    fail: List[int],
     state: Search,
     buf: List[byte],
     lo: int,
@@ -134,13 +120,13 @@ fn seek_one(
     while s.cursor < hi {
         let b = folded(buf[s.cursor], re.flags.ignore_case)
         while s.matched > 0 && b != pat.bytes[s.matched] {
-            s.matched = pat.fail[s.matched - 1]
+            s.matched = fail[s.matched - 1]
         }
         if b == pat.bytes[s.matched] { s.matched += 1 }
         s.cursor += 1
         if s.matched == pat.bytes.len {
             let a = s.cursor - s.matched
-            s.matched = pat.fail[s.matched - 1]
+            s.matched = fail[s.matched - 1]
             if a >= from && candidate(re, buf, lo, hi, a, s.cursor) {
                 s.found_lo = a
                 s.found_hi = s.cursor
@@ -167,7 +153,7 @@ pub fn next_span(
     from: int,
 ) -> Span ! {none} {
     if ws.searches.len == 0 {
-        for _ in re.patterns {
+        for pat in re.patterns {
             (mut ws.searches).push(Search {
                 cursor: 0,
                 matched: 0,
@@ -176,6 +162,19 @@ pub fn next_span(
                 ready: false,
                 done: false,
             })
+            var fail = List[int]()
+            var fi: int = 0
+            while fi < pat.bytes.len {
+                var fj: int = 0
+                if fi > 0 {
+                    fj = fail[fi - 1]
+                    while fj > 0 && pat.bytes[fi] != pat.bytes[fj] { fj = fail[fj - 1] }
+                    if pat.bytes[fi] == pat.bytes[fj] { fj += 1 }
+                }
+                (mut fail).push(fj)
+                fi += 1
+            }
+            (mut ws.fails).push(copy fail)
         }
     }
     let start = if from < lo then lo else from
@@ -203,7 +202,16 @@ pub fn next_span(
     var i: int = 0
     while i < re.patterns.len {
         if re.patterns[i].bytes.len > 0 {
-            ws.searches[i] = seek_one(re, re.patterns[i], ws.searches[i], buf, lo, hi, start)
+            ws.searches[i] = seek_one(
+                re,
+                re.patterns[i],
+                ws.fails[i],
+                ws.searches[i],
+                buf,
+                lo,
+                hi,
+                start,
+            )
             if ws.searches[i].ready {
                 let a = ws.searches[i].found_lo
                 let b = ws.searches[i].found_hi
