@@ -391,6 +391,26 @@ pub struct ScanPlan {
     multi: bytefind.MultiPlan,
 }
 
+/// Find the last occurrence of `term` in `buf[lo..buf.len)`, or `lo - 1` if absent.
+/// Walks back at most 256 bytes for normal line lengths, then switches to vector scan
+/// so long lines spanning whole chunks never walk tens of kilobytes byte by byte.
+fn find_last_term(buf: List[byte], lo: int, term: byte) -> int {
+    var last = buf.len - 1
+    var lim = buf.len - 256
+    if lim < lo { lim = lo }
+    while last >= lim && buf[last] != term { last -= 1 }
+    if last >= lim { return last }
+    var hit = bytefind.find(buf, lo, term)
+    if hit >= buf.len { return lo - 1 }
+    var prev = hit
+    while prev + 1 < buf.len {
+        hit = bytefind.find(buf, prev + 1, term)
+        if hit >= buf.len { return prev }
+        prev = hit
+    }
+    prev
+}
+
 /// Build the per-run scan plan once before walking files.
 pub fn plan_new(flags: opts.Options, re: matcher.Matcher) -> ScanPlan {
     let term = if flags.zero then 0 as byte else 10 as byte
@@ -492,6 +512,8 @@ pub fn scan(
     stat: List[int],
 ) -> Result {
     var used: int = 0
+    var stream_carry = false
+    var stream_matched = false
     var st = State {
         number: 0,
         offset: 0,
@@ -516,9 +538,14 @@ pub fn scan(
     } else {
         19
     }
-    // Measured GNU first regular-file read is 96 KiB. Pipe delivery can
-    // return less; the harness records delivery shape in binary witnesses.
-    let chunk_size = 98304
+    // Measured GNU first regular-file read is 96 KiB. Small regular files whose
+    // size is known from fstat use a right-sized first read (still 1 data read +
+    // 1 EOF read), growing back to 96 KiB if the file grows while reading.
+    var chunk_size = if stat[0] == 0 && stat[1] >= 0 && stat[1] < 98304 {
+        if stat[1] < 4096 then 4096 else stat[1] + 1
+    } else {
+        98304
+    }
     let keep_history = plan.keep_history
     let tracked = plan.tracked
     let term = plan.term
@@ -527,6 +554,16 @@ pub fn scan(
         (!stdin || flags.limit == 9223372036854775807)
     let utf8_lines = plan.utf8_lines
     let nlen = plan.lit.needle.len
+    let stream_count = plan.exact_mode == 1 &&
+        !flags.invert &&
+        !tracked &&
+        !plan.multi.active &&
+        (flags.count || flags.quiet || flags.listing != 0)
+    let need_ascii = flags.utf8 &&
+        flags.binary != 1 &&
+        !flags.count &&
+        !flags.quiet &&
+        flags.listing == 0
     // The unfinished record and the context ring live as long as this operand. A
     // block, not a region value: a region value is not freed at its last use.
     region storage {
@@ -549,20 +586,17 @@ pub fn scan(
                         List[byte]()
                     },
                 }
+                if buf.len == chunk_size && chunk_size < 98304 { chunk_size = 98304 }
                 // EOF without a carried record has nothing left to match. Preserve
                 // partial final records and errors below.
-                if buf.len == 0 && used == 0 { break }
+                if buf.len == 0 && used == 0 && !stream_carry { break }
                 matcher.workspace_next_read(mut ws)
                 writer.any_group = grouped
                 if !flags.zero && flags.binary != 1 {
                     if bytefind.find(buf, 0, 0 as byte) < buf.len { current.binary = true }
                 }
-                let chunk_ascii = flags.utf8 &&
-                    flags.binary != 1 &&
-                    !flags.count &&
-                    !flags.quiet &&
-                    flags.listing == 0 &&
-                    bytefind.all_ascii(buf)
+                var ascii_checked = !need_ascii
+                var chunk_ascii = false
                 if current.binary && flags.binary == 2 {
                     current.matches = 0
                     current.stop = true
@@ -571,11 +605,106 @@ pub fn scan(
                     var at: int = 0
                     var searched = false
                     var lines_before = 0
+                    if stream_carry {
+                        if buf.len == 0 {
+                            if !error && stream_matched {
+                                current.matches += 1
+                                current.resume = current.offset
+                                if flags.quiet ||
+                                    flags.listing != 0 ||
+                                    current.matches >= flags.limit {
+                                    current.stop = true
+                                }
+                            }
+                            stream_carry = false
+                            stream_matched = false
+                            used = 0
+                        } else {
+                            let first_end = bytefind.next_end(
+                                buf,
+                                0,
+                                term,
+                                current.binary && flags.binary == 0,
+                            )
+                            if !stream_matched {
+                                if used > 0 && first_end > 0 {
+                                    let take_n = if first_end < nlen - 1 {
+                                        first_end
+                                    } else {
+                                        nlen - 1
+                                    }
+                                    var seam = List[byte]()
+                                    var si = 0
+                                    while si < used { (mut seam).push(carry[si]); si += 1 }
+                                    si = 0
+                                    while si < take_n { (mut seam).push(buf[si]); si += 1 }
+                                    if bytefind.has_match_plan(seam, 0, seam.len, plan.lit) {
+                                        stream_matched = true
+                                    }
+                                }
+                                if !stream_matched && first_end >= nlen {
+                                    if bytefind.has_match_plan(buf, 0, first_end, plan.lit) {
+                                        stream_matched = true
+                                    }
+                                }
+                            }
+                            if first_end == buf.len {
+                                if !stream_matched && nlen > 1 {
+                                    if buf.len >= nlen - 1 {
+                                        in storage {
+                                            append(mut carry, 0, buf, buf.len - (nlen - 1), buf.len)
+                                        }
+                                        used = nlen - 1
+                                    } else {
+                                        let total = used + buf.len
+                                        let drop = if total > nlen - 1 {
+                                            total - (nlen - 1)
+                                        } else {
+                                            0
+                                        }
+                                        var tail_tmp = List[byte]()
+                                        var ti = drop
+                                        while ti < used { (mut tail_tmp).push(carry[ti]); ti += 1 }
+                                        var bi = if drop > used then drop - used else 0
+                                        while bi < buf.len {
+                                            (mut tail_tmp).push(buf[bi])
+                                            bi += 1
+                                        }
+                                        in storage {
+                                            append(mut carry, 0, tail_tmp, 0, tail_tmp.len)
+                                        }
+                                        used = tail_tmp.len
+                                    }
+                                } else {
+                                    used = 0
+                                }
+                                current.offset += buf.len
+                                lo = buf.len
+                                at = buf.len
+                            } else {
+                                current.offset += first_end + 1
+                                if stream_matched {
+                                    current.matches += 1
+                                    if flags.quiet ||
+                                        flags.listing != 0 ||
+                                        current.matches >= flags.limit {
+                                        current.resume = current.offset
+                                        current.stop = true
+                                    }
+                                }
+                                stream_carry = false
+                                stream_matched = false
+                                used = 0
+                                lo = first_end + 1
+                                at = first_end + 1
+                                lines_before += 1
+                            }
+                        }
+                    }
                     while at < buf.len && !current.stop {
                         if invert_count_lines && used == 0 && !current.binary && !searched {
                             searched = true
-                            var last = buf.len - 1
-                            while last >= lo && buf[last] != term { last -= 1 }
+                            let last = find_last_term(buf, lo, term)
                             if last >= lo {
                                 let total_lines = bytes_count(buf, term) - lines_before
                                 let cr = if plan.multi.active {
@@ -614,8 +743,7 @@ pub fn scan(
                         }
                         if literal_lines && used == 0 && !current.binary && !searched {
                             searched = true
-                            var last = buf.len - 1
-                            while last >= lo && buf[last] != term { last -= 1 }
+                            let last = find_last_term(buf, lo, term)
                             if last >= lo {
                                 if plan.exact_mode > 0 &&
                                     !tracked &&
@@ -693,6 +821,12 @@ pub fn scan(
                                         }
                                     }
                                     if line_spans.used {
+                                        if !ascii_checked &&
+                                            buf.len >= 16384 &&
+                                            line_spans.n0 + line_spans.n1 + line_spans.n2 >= 16 {
+                                            chunk_ascii = bytefind.all_ascii(buf)
+                                            ascii_checked = true
+                                        }
                                         let first = current.number - lines_before
                                         var pos = lo
                                         var part = 0
@@ -1078,6 +1212,10 @@ pub fn scan(
                                     }
                                     hits += 1
                                     hit_bytes += end + 1 - start
+                                    if !ascii_checked && buf.len >= 16384 {
+                                        chunk_ascii = bytefind.all_ascii(buf)
+                                        ascii_checked = true
+                                    }
                                     if tracked {
                                         let from = trail(
                                             flags,
@@ -1338,6 +1476,10 @@ pub fn scan(
                                 current.offset += used + 1
                                 used = 0
                             } else {
+                                if !ascii_checked && buf.len >= 16384 {
+                                    chunk_ascii = bytefind.all_ascii(buf)
+                                    ascii_checked = true
+                                }
                                 let hit = matcher.line_matches(re, mut ws, buf, lo, at)
                                 let chosen = hit != flags.invert
                                 emit(
@@ -1380,8 +1522,27 @@ pub fn scan(
                         at += 1
                     }
                     if !current.stop && lo < buf.len {
-                        in storage { append(mut carry, used, buf, lo, buf.len) }
-                        used += buf.len - lo
+                        if stream_count && !current.binary {
+                            stream_carry = true
+                            stream_matched = bytefind.has_match_plan(buf, lo, buf.len, plan.lit)
+                            if !stream_matched && nlen > 1 {
+                                let keep_n = if buf.len - lo < nlen - 1 {
+                                    buf.len - lo
+                                } else {
+                                    nlen - 1
+                                }
+                                in storage {
+                                    append(mut carry, 0, buf, buf.len - keep_n, buf.len)
+                                }
+                                used = keep_n
+                            } else {
+                                used = 0
+                            }
+                            current.offset += buf.len - lo
+                        } else {
+                            in storage { append(mut carry, used, buf, lo, buf.len) }
+                            used += buf.len - lo
+                        }
                     }
                     if buf.len == 0 && used > 0 && !error {
                         let hit = matcher.line_matches(re, mut ws, carry, 0, used)

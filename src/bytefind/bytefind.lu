@@ -1844,3 +1844,67 @@ pub fn collect_multi_lines_3way(
         ls.n2 = collect_multi_range(buf, a2 - tail, ls.p2, last, term, mp, mut ls.s2, ls.n2)
     }
 }
+
+fn has_match_shifts2_3way(buf: List[byte], lo: int, hi: int, plan: LiteralPlan) -> bool {
+    if plan.shifts2.len != 1024 { return false }
+    let size = plan.needle.len
+    let tail = size - 1
+    let md2 = plan.md2
+    let span = hi - lo
+    let m1 = lo + span / 3
+    let m2 = lo + span / 3 * 2
+    var a0 = lo + tail
+    var a1 = m1
+    var a2 = m2
+    while a0 < m1 && a1 < m2 && a2 < hi {
+        var k0 = plan.shifts2[(buf[a0 - 1] as int & 31) << 5 | buf[a0] as int & 31] as int
+        var k1 = plan.shifts2[(buf[a1 - 1] as int & 31) << 5 | buf[a1] as int & 31] as int
+        var k2 = plan.shifts2[(buf[a2 - 1] as int & 31) << 5 | buf[a2] as int & 31] as int
+        while k0 != 0 && k1 != 0 && k2 != 0 {
+            a0 += k0
+            a1 += k1
+            a2 += k2
+            if a0 >= m1 || a1 >= m2 || a2 >= hi { break }
+            k0 = plan.shifts2[(buf[a0 - 1] as int & 31) << 5 | buf[a0] as int & 31] as int
+            k1 = plan.shifts2[(buf[a1 - 1] as int & 31) << 5 | buf[a1] as int & 31] as int
+            k2 = plan.shifts2[(buf[a2 - 1] as int & 31) << 5 | buf[a2] as int & 31] as int
+        }
+        if a0 >= m1 || a1 >= m2 || a2 >= hi { break }
+        if k0 == 0 {
+            if match_at(buf, a0 - tail, plan) { return true }
+            a0 += md2
+        } else {
+            a0 += k0
+        }
+        if k1 == 0 {
+            if match_at(buf, a1 - tail, plan) { return true }
+            a1 += md2
+        } else {
+            a1 += k1
+        }
+        if k2 == 0 {
+            if match_at(buf, a2 - tail, plan) { return true }
+            a2 += md2
+        } else {
+            a2 += k2
+        }
+    }
+    if a0 < m1 && find_shifts2(buf, a0 - tail, m1, plan) >= 0 { return true }
+    if a1 < m2 && find_shifts2(buf, a1 - tail, m2, plan) >= 0 { return true }
+    if a2 < hi && find_shifts2(buf, a2 - tail, hi, plan) >= 0 { return true }
+    false
+}
+
+/// True if `plan.needle` occurs anywhere in `buf[lo .. hi)`.
+/// Uses 3-way parallel 2-byte shifts2 on long dense spans (e.g. >96 KiB lines).
+pub fn has_match_plan(buf: List[byte], lo: int, hi: int, plan: LiteralPlan) -> bool {
+    let size = plan.needle.len
+    if size == 0 || hi - lo < size { return false }
+    if size >= 2 && hi - lo >= 2048 && size * 4 < hi - lo && plan.shifts2.len == 1024 {
+        let density = probe_rare_dense(buf, lo, hi, plan)
+        if density < 0 { return false }
+        if density > 0 { return has_match_shifts2_3way(buf, lo, hi, plan) }
+    }
+    var cur = cursor_new()
+    find_plan(buf, lo, hi, plan, mut cur) >= 0
+}
