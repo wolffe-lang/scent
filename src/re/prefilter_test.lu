@@ -107,3 +107,25 @@ fn test_prefilter_superset() {
         }
     }
 }
+
+fn test_multi_span_filter_falls_back() {
+    for utf8 in [false, true] {
+        var options = filter_options()
+        options.utf8 = utf8
+        var d = diagnostics_new()
+        let re = compile(["NEVER".bytes(), "a".bytes()], options, mut d) else {
+            assert(false)
+            return
+        }
+        let b = "aaaa".bytes()
+        let fell_back = match (
+            literal_span(re, b, 0, b.len, 0) else |e| match e {
+                fallback => Span { lo: -2, hi: -2 },
+                none => Span { lo: -1, hi: -1 },
+            }
+        ) {
+            s => s.lo == -2,
+        }
+        assert(fell_back, "multi-pattern literal_span falls back to linear engine")
+    }
+}
