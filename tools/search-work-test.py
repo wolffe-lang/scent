@@ -212,10 +212,13 @@ def main():
             raise ValueError('search-work: need one stdout fstat probe site in walk.lu')
         wtext = wtext.replace(fstat_old, '{ eprint("out_fstat"); ' + fstat_old + ' }', 1)
         run_pos = wtext.index('pub fn run(')
+        visit_part = wtext[:run_pos]
+        for vreg_old in ('region child {\n', 'region batch {\n'):
+            visit_part = visit_part.replace(vreg_old, 'eprint("visit_region")\n                    ' + vreg_old)
         run_part = wtext[run_pos:]
         for reg_old in ('region operand {\n', 'region batch {\n'):
             run_part = run_part.replace(reg_old, 'eprint("run_region")\n        ' + reg_old)
-        wtext = wtext[:run_pos] + run_part
+        wtext = visit_part + run_part
         wpath.write_text(wtext, encoding='utf-8')
         bpath = walk_src / 'bytefind/bytefind.lu'
         btext = bpath.read_text(encoding='utf-8')
@@ -242,10 +245,14 @@ def main():
         lstats = wrun.stderr.count(b'lstat\n')
         out_fstats = wrun.stderr.count(b'out_fstat\n')
         spans_new = wrun.stderr.count(b'spans_new\n')
+        visit_regions = wrun.stderr.count(b'visit_region\n')
         ok = lstats <= 1 and out_fstats <= 1 and spans_new <= 1
         failed += not ok
         print(f'{"PASS" if ok else "FAIL"} walk-recursive-syscalls lstats={lstats} (max 1) '
               f'out_fstats={out_fstats} (max 1) spans_new={spans_new} (max 1)', flush=True)
+        ok = visit_regions <= 20
+        failed += not ok
+        print(f'{"PASS" if ok else "FAIL"} walk-visit-batch visit_regions={visit_regions} (max 20)', flush=True)
 
         # Many root regular file operands under -c must batch regions (32 files/batch)
         # and route regular files directly via fs_is_file instead of per-file visit/lstat.
@@ -336,7 +343,12 @@ def main():
         ma_old = 'pub fn match_at(buf: List[byte], at: int, plan: LiteralPlan) -> bool {\n'
         if col_btext.count(ma_old) != 1:
             raise ValueError('search-work: need one match_at probe site in bytefind.lu')
-        col_bpath.write_text(col_btext.replace(ma_old, ma_old + '    eprint("match_at")\n', 1), encoding='utf-8')
+        col_btext = col_btext.replace(ma_old, ma_old + '    eprint("match_at")\n', 1)
+        aa_old = '    while i + 8 <= n {\n'
+        if col_btext.count(aa_old) != 1:
+            raise ValueError('search-work: need one all_ascii tail probe site in bytefind.lu')
+        col_btext = col_btext.replace(aa_old, aa_old + '        eprint("ascii_tail")\n', 1)
+        col_bpath.write_text(col_btext, encoding='utf-8')
         col_fpath = col_src / 'fixed/fixed.lu'
         col_ftext = col_fpath.read_text(encoding='utf-8')
         kmp_old = 'var fail = List[int]()\n'
@@ -404,6 +416,29 @@ def main():
         ok = st_regs == 0
         failed += not ok
         print(f'{"PASS" if ok else "FAIL"} small-file-count-fast storage_regions={st_regs} (max 0)', flush=True)
+
+        # Small-file print path + 512..2560 B ASCII slabs: <=4 KiB UTF-8 regular files
+        # under -rn with an exact literal must observe EOF and emit lines without
+        # entering the streaming storage region or falling back to scalar all_ascii.
+        small_print_dir = tmp / 'small-print-files'
+        small_print_dir.mkdir()
+        for i in range(100):
+            p = small_print_dir / f'p{i:03d}'
+            p.write_bytes((b'alpha beta gamma delta\n' * 100) + (b'needle here\n' if i % 3 == 0 else b''))
+        sp_run = subprocess.run([col_exe, '-rn', 'needle', str(small_print_dir)],
+                                env=dict(os.environ, LC_ALL='C.UTF-8', SCENT_MATCH_ENGINE='auto'),
+                                stdin=subprocess.DEVNULL, capture_output=True)
+        sp_vm = subprocess.run([col_exe, '-rn', 'needle', str(small_print_dir)],
+                               env=dict(os.environ, LC_ALL='C.UTF-8', SCENT_MATCH_ENGINE='vm'),
+                               stdin=subprocess.DEVNULL, capture_output=True)
+        if sp_run.returncode != 0 or sp_run.stdout != sp_vm.stdout:
+            raise ValueError(('small-file-print-fast', sp_run.returncode, sp_run.stderr[:200]))
+        sp_regs = sp_run.stderr.count(b'storage_region\n')
+        sp_tail = sp_run.stderr.count(b'ascii_tail\n')
+        ok = sp_regs == 0 and sp_tail <= 100
+        failed += not ok
+        print(f'{"PASS" if ok else "FAIL"} small-file-print-fast storage_regions={sp_regs} (max 0) '
+              f'ascii_tail={sp_tail} (max 100)', flush=True)
     return int(failed != 0)
 
 
