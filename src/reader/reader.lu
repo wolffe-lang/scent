@@ -864,7 +864,7 @@ pub fn scan(
                                     !flags.count &&
                                     !flags.quiet &&
                                     flags.listing == 0 &&
-                                    flags.limit - current.matches > last - lo + 1 &&
+                                    flags.limit == 9223372036854775807 &&
                                     (plan.lit_ascii || !flags.utf8 || flags.binary == 1) {
                                     var opos = lo
                                     var ocur = bytefind.cursor_new()
