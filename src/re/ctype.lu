@@ -12,6 +12,17 @@ fn packed(s: str, at: int, width: int) -> int {
 /// cntrl/graph/print/xdigit/word, measured over every Unicode scalar.
 pub fn character_mask(cp: int) -> int {
     if cp < 0 || cp > 1114111 { return 0 }
+    if cp < 128 {
+        if cp >= 97 && cp <= 122 { return if cp <= 102 then 7699 else 5651 }
+        if cp >= 65 && cp <= 90 { return if cp <= 70 then 7691 else 5643 }
+        if cp >= 48 && cp <= 57 { return 7686 }
+        if cp == 32 { return 1120 }
+        if cp == 95 { return 5760 }
+        if cp >= 33 && cp <= 126 { return 1664 }
+        if cp == 9 { return 352 }
+        if cp >= 10 && cp <= 13 { return 288 }
+        return 256
+    }
     var lo = 0
     var hi = CTYPE_COUNT
     while lo < hi {
@@ -42,6 +53,9 @@ fn fold_start(cp: int) -> int {
 /// Consistent symmetric/transitive closure of measured case edges (#122).
 pub fn case_matches(pattern: int, text: int) -> bool {
     if pattern == text { return true }
+    if pattern >= 0 && pattern < 128 && text >= 0 && text < 128 {
+        return ascii_fold(pattern) == ascii_fold(text)
+    }
     if pattern > 1114111 || text > 1114111 { return false }
     var at = fold_start(pattern)
     while at < FOLD_COUNT && packed(FOLD_DATA, at * 6, 3) == pattern {

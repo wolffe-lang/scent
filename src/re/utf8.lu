@@ -53,6 +53,10 @@ pub fn previous(bytes: List[byte], lo: int, at: int) -> int {
 pub fn strict_invalid(bytes: List[byte], lo: int, hi: int) -> bool {
     var at = lo
     while at < hi {
+        if bytes[at] < 128 as byte {
+            at += 1
+            continue
+        }
         let (cp, width) = next(bytes, at, hi)
         if cp > 1114111 { return true }
         at += width
@@ -65,9 +69,11 @@ pub fn strict_invalid(bytes: List[byte], lo: int, hi: int) -> bool {
 /// dot never selects them, but negated classes and literal bytes do.
 /// Keep this measured compatibility view separate from strict next().
 pub fn locale_next(bytes: List[byte], at: int, end: int) -> (int, int) {
+    if at == end { return (0, 0) }
+    let lead = bytes[at] as int
+    if lead < 128 { return (lead, 1) }
     let (scalar, width) = next(bytes, at, end)
     if width != 1 || scalar < 2147483648 { return (scalar, width) }
-    let lead = bytes[at] as int
     var count = 0
     var value: int = 0
     var minimum: int = 0
@@ -103,6 +109,10 @@ pub fn locale_next(bytes: List[byte], at: int, end: int) -> (int, int) {
 pub fn locale_invalid(bytes: List[byte], lo: int, hi: int) -> bool {
     var at = lo
     while at < hi {
+        if bytes[at] < 128 as byte {
+            at += 1
+            continue
+        }
         let (cp, n) = locale_next(bytes, at, hi)
         if cp >= 2147483648 { return true }
         at += n

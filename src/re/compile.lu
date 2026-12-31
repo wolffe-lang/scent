@@ -203,7 +203,7 @@ pub fn compile(
         }
         for b in patterns[i] {
             if b == options.terminator {
-                var impossible = prefilter_new(proof_atom(options.terminator as int))
+                var impossible = prefilter_new(proof_atom(options.terminator as int), options)
                 impossible.exact = false
                 filters = [copy impossible]
                 span_filters = [impossible]

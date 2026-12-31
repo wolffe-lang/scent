@@ -14,7 +14,12 @@ struct LiteralProof {
 
 struct Prefilter {
     units: List[int],
+    raw: List[byte],
     shifts: List[int],
+    mode: int,
+    rare_off: int,
+    rare_byte: byte,
+    rare_alt: byte,
     exact: bool,
 }
 
@@ -36,6 +41,7 @@ fn literal_key(options: Options, cp: int) -> int {
 
 /// Canonical representative of the generated symmetric/transitive closure.
 pub fn fold_key(cp: int) -> int {
+    if cp >= 0 && cp < 128 { return if cp >= 97 && cp <= 122 then cp - 32 else cp }
     if cp > 1114111 { return cp }
     var result = cp
     var at = fold_start(cp)
@@ -231,25 +237,106 @@ fn literal_filters(p: Parser, options: Options) -> List[Prefilter] {
             } else {
                 let proof = literal_proof_at(p, options, node)
                 if !proof.exact { break }
-                (mut filters).push(prefilter_new(proof))
+                (mut filters).push(prefilter_new(proof, options))
                 if pending.len == 0 { return filters }
             }
         }
     }
-    [prefilter_new(literal_proof_at(p, options, root))]
+    [prefilter_new(literal_proof_at(p, options, root), options)]
 }
 
-fn prefilter_new(proof: LiteralProof) -> Prefilter {
+fn prefilter_case_bit(unit: int) -> int {
+    if unit >= 97 && unit <= 122 then 32 else 0
+}
+
+// Lower score = rarer byte in typical ASCII/UTF-8 text, preferred for SIMD scan.
+fn prefilter_byte_rank(b: int) -> int {
+    if b == 32 { return 100 }
+    if b == 101 || b == 69 { return 90 }
+    if b == 116 || b == 84 || b == 97 || b == 65 || b == 111 || b == 79 { return 85 }
+    if b == 105 || b == 73 || b == 110 || b == 78 || b == 115 || b == 83 { return 80 }
+    if b == 114 || b == 82 || b == 104 || b == 72 { return 75 }
+    if b == 108 || b == 76 || b == 100 || b == 68 { return 65 }
+    if b >= 97 && b <= 122 || b >= 65 && b <= 90 { return 50 }
+    if b >= 48 && b <= 57 { return 30 }
+    if b >= 128 { return 10 }
+    5
+}
+
+fn prefilter_new(proof: LiteralProof, options: Options) -> Prefilter {
     let units = if proof.exact then copy proof.full else copy proof.required
-    var shifts = List[int]()
-    var byte_value = 0
-    while byte_value < 256 { (mut shifts).push(units.len); byte_value += 1 }
-    var i = 0
-    while i + 1 < units.len {
-        if units[i] >= 0 && units[i] < 256 { shifts[units[i]] = units.len - i - 1 }
-        i += 1
+    var raw = List[byte]()
+    var mode = 0
+    if units.len > 0 {
+        if !options.icase {
+            if !options.utf8 {
+                var ok = true
+                for u in units {
+                    if u < 0 || u > 255 { ok = false; break }
+                    (mut raw).push(u as byte)
+                }
+                if ok { mode = 1 } else { raw = List[byte]() }
+            } else {
+                raw = literal_bytes(units)
+                if raw.len > 0 { mode = 1 }
+            }
+        } else if !options.utf8 {
+            var ok = true
+            for u in units {
+                if u < 0 || u > 255 { ok = false; break }
+                (mut raw).push(u as byte)
+            }
+            if ok { mode = 2 } else { raw = List[byte]() }
+        } else {
+            var ok = true
+            for u in units {
+                if !ascii_only(u) { ok = false; break }
+                let low = if u >= 65 && u <= 90 then u + 32 else u
+                (mut raw).push(low as byte)
+            }
+            if ok { mode = 2 } else { raw = List[byte]() }
+        }
     }
-    Prefilter { units: units, shifts: shifts, exact: proof.exact }
+    var shifts = List[int]()
+    var rare_off = 0
+    var rare_byte = 0 as byte
+    var rare_alt = 0 as byte
+    if mode != 0 {
+        var byte_value = 0
+        while byte_value < 256 { (mut shifts).push(raw.len); byte_value += 1 }
+        var i = 0
+        while i + 1 < raw.len {
+            let u = raw[i] as int
+            let shift = raw.len - i - 1
+            shifts[u] = shift
+            if mode == 2 && u >= 97 && u <= 122 { shifts[u - 32] = shift }
+            i += 1
+        }
+        var best_rank = 1000
+        i = 0
+        while i < raw.len {
+            let u = raw[i] as int
+            var rank = prefilter_byte_rank(u)
+            if mode == 2 && u >= 97 && u <= 122 { rank += 40 }
+            if rank < best_rank {
+                best_rank = rank
+                rare_off = i
+                rare_byte = raw[i]
+                rare_alt = (if mode == 2 && u >= 97 && u <= 122 then u - 32 else u) as byte
+            }
+            i += 1
+        }
+    }
+    Prefilter {
+        units: units,
+        raw: raw,
+        shifts: shifts,
+        mode: mode,
+        rare_off: rare_off,
+        rare_byte: rare_byte,
+        rare_alt: rare_alt,
+        exact: proof.exact,
+    }
 }
 
 fn literal_candidate(
@@ -285,40 +372,204 @@ fn literal_contains(
             pos += width
         }
     }
-    // The byte path never allocates a line view. A one-unit needle is the
-    // byte-search loop; longer needles use a last-unit skip table.
-    if !re.options.utf8 {
-        var at = lo
-        while at + size <= hi {
-            let last = literal_key(re.options, bytes[at + size - 1] as int)
-            if last == filter.units[size - 1] {
+    // Whole-line exact literal: reject mismatched lengths in O(1) and check once at lo.
+    if filter.exact && re.options.whole {
+        if filter.mode == 1 {
+            let rlen = filter.raw.len
+            if hi - lo != rlen { return false }
+            var i = 0
+            while i < rlen {
+                if bytes[lo + i] != filter.raw[i] { return false }
+                i += 1
+            }
+            return true
+        }
+        if filter.mode == 2 {
+            let rlen = filter.raw.len
+            if hi - lo != rlen { return false }
+            var i = 0
+            while i < rlen {
+                let u = filter.raw[i] as int
+                if bytes[lo + i] as int | prefilter_case_bit(u) != u { return false }
+                i += 1
+            }
+            return true
+        }
+        var cursor = lo
+        var i = 0
+        while i < size && cursor < hi {
+            let b = bytes[cursor] as int
+            var cp = b
+            var width = 1
+            if b >= 128 {
+                let (c, w) = locale_next(bytes, cursor, hi)
+                cp = c
+                width = w
+            }
+            if literal_key(re.options, cp) != filter.units[i] { return false }
+            i += 1
+            cursor += width
+        }
+        return i == size && cursor == hi
+    }
+    // Case-sensitive raw byte path (both C and self-synchronizing valid UTF-8).
+    if filter.mode == 1 {
+        let rlen = filter.raw.len
+        if hi - lo < rlen { return false }
+        // Use vector bytes_find only when scanning to bytes.len cannot overshoot much.
+        let use_simd = !scan && (hi == bytes.len || bytes.len - hi <= hi - lo)
+        if use_simd {
+            let roff = filter.rare_off
+            let rbyte = filter.rare_byte
+            let end_pos = hi - rlen + roff + 1
+            var search = lo + roff
+            while search < end_pos {
+                let hit = bytes_find(bytes, rbyte, search) else { return false }
+                if hit >= end_pos { return false }
+                let at = hit - roff
                 var i = 0
-                while i < size && literal_key(re.options, bytes[at + i] as int) == filter.units[i] {
-                    i += 1
+                while i < rlen && bytes[at + i] == filter.raw[i] { i += 1 }
+                if i == rlen && literal_candidate(re, filter, bytes, lo, hi, at, at + rlen) {
+                    return true
                 }
-                if i == size && literal_candidate(re, filter, bytes, lo, hi, at, at + size) {
+                search = hit + 1
+            }
+            return false
+        }
+        let tail = rlen - 1
+        let last_b = filter.raw[tail]
+        var at = lo + tail
+        while at < hi {
+            let b = bytes[at]
+            if b == last_b {
+                let start = at - tail
+                var i = 0
+                while i < tail && bytes[start + i] == filter.raw[i] { i += 1 }
+                if i == tail && literal_candidate(re, filter, bytes, lo, hi, start, start + rlen) {
                     return true
                 }
             }
-            at += if scan then 1 else filter.shifts[last]
+            at += if scan then 1 else filter.shifts[b as int]
+        }
+        return false
+    }
+    // Case-insensitive ASCII-only byte path (C -i and UTF-8 -i without i/s/non-ASCII).
+    if filter.mode == 2 {
+        let rlen = filter.raw.len
+        if hi - lo < rlen { return false }
+        let use_simd = !scan && (hi == bytes.len || bytes.len - hi <= hi - lo)
+        if use_simd && filter.rare_byte == filter.rare_alt {
+            let roff = filter.rare_off
+            let rbyte = filter.rare_byte
+            let end_pos = hi - rlen + roff + 1
+            var search = lo + roff
+            while search < end_pos {
+                let hit = bytes_find(bytes, rbyte, search) else { return false }
+                if hit >= end_pos { return false }
+                let at = hit - roff
+                var i = 0
+                while i < rlen {
+                    let u = filter.raw[i] as int
+                    if bytes[at + i] as int | prefilter_case_bit(u) != u { break }
+                    i += 1
+                }
+                if i == rlen && literal_candidate(re, filter, bytes, lo, hi, at, at + rlen) {
+                    return true
+                }
+                search = hit + 1
+            }
+            return false
+        }
+        if use_simd && hi - lo >= 256 {
+            let roff = filter.rare_off
+            let end_pos = hi - rlen + roff + 1
+            var search = lo + roff
+            var next_lo = bytes_find(bytes, filter.rare_byte, search) else bytes.len
+            var next_hi = bytes_find(bytes, filter.rare_alt, search) else bytes.len
+            while search < end_pos {
+                if next_lo < search {
+                    next_lo = bytes_find(bytes, filter.rare_byte, search) else bytes.len
+                }
+                if next_hi < search {
+                    next_hi = bytes_find(bytes, filter.rare_alt, search) else bytes.len
+                }
+                let hit = if next_lo < next_hi then next_lo else next_hi
+                if hit >= end_pos { return false }
+                let at = hit - roff
+                var i = 0
+                while i < rlen {
+                    let u = filter.raw[i] as int
+                    if bytes[at + i] as int | prefilter_case_bit(u) != u { break }
+                    i += 1
+                }
+                if i == rlen && literal_candidate(re, filter, bytes, lo, hi, at, at + rlen) {
+                    return true
+                }
+                search = hit + 1
+            }
+            return false
+        }
+        let tail = rlen - 1
+        let last_u = filter.raw[tail] as int
+        let bit = prefilter_case_bit(last_u)
+        var at = lo + tail
+        while at < hi {
+            let b = bytes[at] as int
+            if b | bit == last_u {
+                let start = at - tail
+                var i = 0
+                while i < tail {
+                    let u = filter.raw[i] as int
+                    if bytes[start + i] as int | prefilter_case_bit(u) != u { break }
+                    i += 1
+                }
+                if i == tail && literal_candidate(re, filter, bytes, lo, hi, start, start + rlen) {
+                    return true
+                }
+            }
+            at += if scan then 1 else filter.shifts[b]
         }
         return false
     }
     // Scalar-aligned candidates, including the decoder's separate invalid
     // byte sentinels and legacy values. Fold keys include historic closure.
+    let first_unit = filter.units[0]
     var at = lo
     while at < hi {
-        var cursor = at
-        var i = 0
-        while i < size && cursor < hi {
-            let (cp, width) = character(re, bytes, cursor, hi)
-            if literal_key(re.options, cp) != filter.units[i] { break }
-            i += 1
-            cursor += width
+        let b0 = bytes[at] as int
+        var cp0 = b0
+        var w0 = 1
+        if b0 >= 128 {
+            let (c, w) = locale_next(bytes, at, hi)
+            cp0 = c
+            w0 = w
         }
-        if i == size && literal_candidate(re, filter, bytes, lo, hi, at, cursor) { return true }
-        let (_, width) = character(re, bytes, at, hi)
-        at += width
+        let k0 = if !re.options.icase {
+            cp0
+        } else if cp0 < 128 {
+            if cp0 >= 97 && cp0 <= 122 then cp0 - 32 else cp0
+        } else {
+            fold_key(cp0)
+        }
+        if k0 == first_unit {
+            var cursor = at + w0
+            var i = 1
+            while i < size && cursor < hi {
+                let b = bytes[cursor] as int
+                var cp = b
+                var width = 1
+                if b >= 128 {
+                    let (c, w) = locale_next(bytes, cursor, hi)
+                    cp = c
+                    width = w
+                }
+                if literal_key(re.options, cp) != filter.units[i] { break }
+                i += 1
+                cursor += width
+            }
+            if i == size && literal_candidate(re, filter, bytes, lo, hi, at, cursor) { return true }
+        }
+        at += w0
     }
     false
 }
@@ -341,30 +592,57 @@ fn literal_span(re: Regex, bytes: List[byte], lo: int, hi: int, from: int) -> Sp
     none,
     fallback,
 } {
-    if re.options.utf8 || re.span_filters.len == 0 { return fallback }
-    for filter in re.span_filters { if !filter.exact { return fallback } }
+    if re.span_filters.len == 0 || re.options.utf8 && re.span_filters.len != 1 { return fallback }
+    for filter in re.span_filters {
+        if !filter.exact || filter.units.len > 0 && filter.mode == 0 { return fallback }
+    }
     var best_lo = hi + 1
     var best_hi = hi + 1
     for filter in re.span_filters {
-        let size = filter.units.len
-        if size == 0 { continue }
+        let rlen = filter.raw.len
+        if rlen == 0 { continue }
         var at = if from < lo then lo else from
-        while at + size <= hi && at <= best_lo {
-            let last = literal_key(re.options, bytes[at + size - 1] as int)
-            if last == filter.units[size - 1] {
-                var i = 0
-                while i < size && literal_key(re.options, bytes[at + i] as int) == filter.units[i] {
-                    i += 1
-                }
-                if i == size && literal_candidate(re, filter, bytes, lo, hi, at, at + size) {
-                    if at < best_lo || at + size > best_hi {
-                        best_lo = at
-                        best_hi = at + size
+        if filter.mode == 1 {
+            let tail = rlen - 1
+            let last_b = filter.raw[tail]
+            while at + rlen <= hi && at <= best_lo {
+                let b = bytes[at + tail]
+                if b == last_b {
+                    var i = 0
+                    while i < tail && bytes[at + i] == filter.raw[i] { i += 1 }
+                    if i == tail && literal_candidate(re, filter, bytes, lo, hi, at, at + rlen) {
+                        if at < best_lo || at + rlen > best_hi {
+                            best_lo = at
+                            best_hi = at + rlen
+                        }
+                        break
                     }
-                    break
                 }
+                at += filter.shifts[b as int]
             }
-            at += filter.shifts[last]
+        } else {
+            let tail = rlen - 1
+            let last_u = filter.raw[tail] as int
+            let bit = prefilter_case_bit(last_u)
+            while at + rlen <= hi && at <= best_lo {
+                let b = bytes[at + tail] as int
+                if b | bit == last_u {
+                    var i = 0
+                    while i < tail {
+                        let u = filter.raw[i] as int
+                        if bytes[at + i] as int | prefilter_case_bit(u) != u { break }
+                        i += 1
+                    }
+                    if i == tail && literal_candidate(re, filter, bytes, lo, hi, at, at + rlen) {
+                        if at < best_lo || at + rlen > best_hi {
+                            best_lo = at
+                            best_hi = at + rlen
+                        }
+                        break
+                    }
+                }
+                at += filter.shifts[b]
+            }
         }
     }
     if best_lo > hi { return none }
