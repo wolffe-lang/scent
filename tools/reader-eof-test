@@ -188,15 +188,19 @@ ssize_t read(int fd, void *buf, size_t count) {
   ('patfile-eintr-r1-twice','pat',b'needle first\nother line\nzebra tail\n',b'needle\nzebra\n',1,2,[[],['-c']]),
   ('patfile-eintr-r2','pat',b'needle first\nother line\nzebra tail\n',b'needle\nzebra\n',2,1,[[],['-c']]),
   ('patfile-eintr-r2-twice','pat',b'needle first\nother line\nzebra tail\n',b'needle\nzebra\n',2,2,[[]]),
+  ('file-eintr-nomatch-r1','file',b'no hit\n',None,1,1,[[],['-c']]),
+  ('file-eintr-nomatch-r2','file',b'no hit\n',None,2,1,[[],['-c']]),
+  ('excl-eintr-r1','excl',b'needle first\n',b'skipped*\n',1,1,[[],['-c']]),
+  ('excl-eintr-r2','excl',b'needle first\n',b'skipped*\n',2,1,[[],['-c']]),
  ]
  ecount=0
  efail=0
  for cname,kind,data,pats,on,cnt,flag_sets in eintr_cases:
   epath.write_bytes(data)
   if pats is not None:ppath.write_bytes(pats)
-  fixture=ppath if kind=='pat' else epath
+  fixture=epath if kind=='file' else ppath
   for flags in flag_sets:
-   argv=['grep','-F',*flags,'-f','pats.txt','eintr.txt'] if kind=='pat' else ['grep','-F',*flags,'needle','eintr.txt']
+   argv=['grep','-F',*flags,*{'pat':['-f','pats.txt'],'excl':['--exclude-from=pats.txt','needle'],'file':['needle']}[kind],'eintr.txt']
    answers=[]
    merged=[]
    for binary in bins:
