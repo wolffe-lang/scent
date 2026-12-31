@@ -18,12 +18,12 @@ pub fn find(buf: List[byte], from: int, needle: byte) -> int {
 /// True when every byte in `buf` is ASCII (< 128).
 pub fn all_ascii(buf: List[byte]) -> bool {
     let n = buf.len
-    var acc = 0
+    var acc: u8 = 0
     var i = 0
     if n >= 65536 {
         while i < 65536 {
             let k = i & 65535
-            acc |= buf[k] as int
+            acc = acc | buf[k] as int as u8
             i = k + 1
         }
         if acc >= 128 { return false }
@@ -31,7 +31,7 @@ pub fn all_ascii(buf: List[byte]) -> bool {
             var j = 0
             while j < 32768 {
                 let k = j & 32767
-                acc |= buf[65536 | k] as int
+                acc = acc | buf[65536 | k] as int as u8
                 j = k + 1
             }
             return acc < 128
@@ -149,6 +149,8 @@ pub struct LiteralPlan {
     check_off: int,
     check_byte: byte,
     check_bit: int,
+    prev_byte: byte,
+    prev_mask: int,
     b0: byte,
     b1: byte,
     b2: byte,
@@ -165,6 +167,10 @@ pub struct LiteralPlan {
     m5: int,
     m6: int,
     m7: int,
+    w04: int,
+    m04: int,
+    w_end4: int,
+    m_end4: int,
 }
 
 /// Monotonic per-chunk search state (case-insensitive SIMD cursors and adaptive switch).
@@ -248,6 +254,8 @@ pub fn plan_new(needle: List[byte], icase: bool) -> LiteralPlan {
             check_off: 0,
             check_byte: 0 as byte,
             check_bit: 0,
+            prev_byte: 0 as byte,
+            prev_mask: 0,
             b0: 0 as byte,
             b1: 0 as byte,
             b2: 0 as byte,
@@ -264,6 +272,10 @@ pub fn plan_new(needle: List[byte], icase: bool) -> LiteralPlan {
             m5: 0,
             m6: 0,
             m7: 0,
+            w04: 0,
+            m04: 0,
+            w_end4: 0,
+            m_end4: 0,
         }
     }
     var masks = List[int]()
@@ -292,32 +304,72 @@ pub fn plan_new(needle: List[byte], icase: bool) -> LiteralPlan {
         shifts1[last_u] = 0 as byte
         if icase { shifts1[last_u ^ case_bit(last_u)] = 0 as byte }
     }
-    // 1 KiB L1-resident 2-byte hashed shift table: idx = ((b1 & 31) << 5) | (b2 & 31).
-    // ASCII letters a..z and A..Z map to 1..26 identically under & 31, and space maps to 0.
-    // All hash collisions take min(shift), preserving soundness for every byte pair.
+    // 4 KiB L1-resident 2-byte XOR shift table: idx = ((b1 << 6) ^ b2) & 4095.
+    // Bijective on all 52x52 ASCII letter bigrams (both cases), so -i has zero case collisions.
     var shifts2 = List[byte]()
     var md2 = 1
     if size >= 2 {
         let max_shift = if size > 255 then 255 else size
-        for _ in 0..1024 { (mut shifts2).push(max_shift as byte) }
+        for _ in 0..4096 { (mut shifts2).push(max_shift as byte) }
         let s1 = (if size - 1 > 255 then 255 else size - 1) as byte
-        let h0 = needle[0] as int & 31
+        let n0 = needle[0] as int
+        let m0b = if icase then case_bit(n0) else 0
         var p = 0
-        while p < 32 {
-            shifts2[p << 5 | h0] = s1
+        while p < 64 {
+            let slot = (p << 6 ^ n0) & 4095
+            if s1 < shifts2[slot] { shifts2[slot] = s1 }
+            if m0b != 0 {
+                let slot_a = (p << 6 ^ (n0 ^ m0b)) & 4095
+                if s1 < shifts2[slot_a] { shifts2[slot_a] = s1 }
+            }
             p += 1
         }
         i = 0
         while i + 2 < size {
             let d = size - 2 - i
             let sd = (if d > 255 then 255 else d) as byte
-            let idx = (needle[i] as int & 31) << 5 | needle[i + 1] as int & 31
-            if sd < shifts2[idx] { shifts2[idx] = sd }
+            let u1 = needle[i] as int
+            let u2 = needle[i + 1] as int
+            let c1 = if icase then case_bit(u1) else 0
+            let c2 = if icase then case_bit(u2) else 0
+            let idx00 = (u1 << 6 ^ u2) & 4095
+            if sd < shifts2[idx00] { shifts2[idx00] = sd }
+            if c1 != 0 {
+                let idx10 = ((u1 ^ c1) << 6 ^ u2) & 4095
+                if sd < shifts2[idx10] { shifts2[idx10] = sd }
+            }
+            if c2 != 0 {
+                let idx01 = (u1 << 6 ^ (u2 ^ c2)) & 4095
+                if sd < shifts2[idx01] { shifts2[idx01] = sd }
+            }
+            if c1 != 0 && c2 != 0 {
+                let idx11 = ((u1 ^ c1) << 6 ^ (u2 ^ c2)) & 4095
+                if sd < shifts2[idx11] { shifts2[idx11] = sd }
+            }
             i += 1
         }
-        let last_idx = (needle[size - 2] as int & 31) << 5 | needle[size - 1] as int & 31
-        md2 = shifts2[last_idx] as int
-        shifts2[last_idx] = 0 as byte
+        let lu1 = needle[size - 2] as int
+        let lu2 = needle[size - 1] as int
+        let lc1 = if icase then case_bit(lu1) else 0
+        let lc2 = if icase then case_bit(lu2) else 0
+        let li00 = (lu1 << 6 ^ lu2) & 4095
+        md2 = shifts2[li00] as int
+        if lc1 != 0 {
+            let v = shifts2[((lu1 ^ lc1) << 6 ^ lu2) & 4095] as int
+            if v < md2 { md2 = v }
+        }
+        if lc2 != 0 {
+            let v = shifts2[(lu1 << 6 ^ (lu2 ^ lc2)) & 4095] as int
+            if v < md2 { md2 = v }
+        }
+        if lc1 != 0 && lc2 != 0 {
+            let v = shifts2[((lu1 ^ lc1) << 6 ^ (lu2 ^ lc2)) & 4095] as int
+            if v < md2 { md2 = v }
+        }
+        shifts2[li00] = 0 as byte
+        if lc1 != 0 { shifts2[((lu1 ^ lc1) << 6 ^ lu2) & 4095] = 0 as byte }
+        if lc2 != 0 { shifts2[(lu1 << 6 ^ (lu2 ^ lc2)) & 4095] = 0 as byte }
+        if lc1 != 0 && lc2 != 0 { shifts2[((lu1 ^ lc1) << 6 ^ (lu2 ^ lc2)) & 4095] = 0 as byte }
     }
 
     var best_off = 0
@@ -362,6 +414,31 @@ pub fn plan_new(needle: List[byte], icase: bool) -> LiteralPlan {
     let m5 = if size > 5 then masks[5] else 0
     let m6 = if size > 6 then masks[6] else 0
     let m7 = if size > 7 then masks[7] else 0
+    let prev_mask = if size >= 2 then masks[size - 2] else 0
+    let w04 = if size >= 4 {
+        needle[0] as int |
+            m0 |
+            (needle[1] as int | m1) << 8 |
+            (needle[2] as int | m2) << 16 |
+            (needle[3] as int | m3) << 24
+    } else {
+        0
+    }
+    let m04 = if size >= 4 { m0 | m1 << 8 | m2 << 16 | m3 << 24 } else { 0 }
+    let w_end4 = if size >= 4 {
+        needle[size - 4] as int |
+            masks[size - 4] |
+            (needle[size - 3] as int | masks[size - 3]) << 8 |
+            (needle[size - 2] as int | masks[size - 2]) << 16 |
+            (needle[size - 1] as int | masks[size - 1]) << 24
+    } else {
+        0
+    }
+    let m_end4 = if size >= 4 {
+        masks[size - 4] | masks[size - 3] << 8 | masks[size - 2] << 16 | masks[size - 1] << 24
+    } else {
+        0
+    }
     LiteralPlan {
         needle: copy needle,
         masks: masks,
@@ -376,6 +453,8 @@ pub fn plan_new(needle: List[byte], icase: bool) -> LiteralPlan {
         check_off: check_off,
         check_byte: needle[check_off],
         check_bit: if icase then case_bit(cu) else 0,
+        prev_byte: if size >= 2 then needle[size - 2] else 0 as byte,
+        prev_mask: prev_mask,
         b0: if size > 0 then needle[0] else 0 as byte,
         b1: if size > 1 then needle[1] else 0 as byte,
         b2: if size > 2 then needle[2] else 0 as byte,
@@ -392,6 +471,10 @@ pub fn plan_new(needle: List[byte], icase: bool) -> LiteralPlan {
         m5: m5,
         m6: m6,
         m7: m7,
+        w04: w04,
+        m04: m04,
+        w_end4: w_end4,
+        m_end4: m_end4,
     }
 }
 
@@ -518,16 +601,16 @@ pub fn match_at(buf: List[byte], at: int, plan: LiteralPlan) -> bool {
 fn find_shifts2(buf: List[byte], from: int, hi: int, plan: LiteralPlan) -> int {
     let size = plan.needle.len
     let tail = size - 1
-    if from < 0 || hi > buf.len || plan.shifts2.len != 1024 { return -1 }
+    if from < 0 || hi > buf.len || plan.shifts2.len != 4096 { return -1 }
     var at = from + tail
     let md2 = plan.md2
     while at < hi {
         // Call-free inner skip loop so LLVM hoists buf and shifts2 pointers/lengths.
-        var k = plan.shifts2[(buf[at - 1] as int & 31) << 5 | buf[at] as int & 31] as int
+        var k = plan.shifts2[(buf[at - 1] as int << 6 ^ buf[at] as int) & 4095] as int
         while k != 0 {
             at += k
             if at >= hi { return -1 }
-            k = plan.shifts2[(buf[at - 1] as int & 31) << 5 | buf[at] as int & 31] as int
+            k = plan.shifts2[(buf[at - 1] as int << 6 ^ buf[at] as int) & 4095] as int
         }
         let s = at - tail
         if match_at(buf, s, plan) { return s }
@@ -547,6 +630,28 @@ pub fn find_plan(
 ) -> int {
     let size = plan.needle.len
     if size == 0 { return -1 }
+    if hi - from < size { return -1 }
+    if hi - from < 512 || plan.icase && plan.rare_byte != plan.rare_alt && buf.len - hi >= 512 {
+        if size >= 2 && plan.shifts2.len == 4096 { return find_shifts2(buf, from, hi, plan) }
+        if size == 1 {
+            var q = from
+            if !plan.icase || plan.rare_byte == plan.rare_alt {
+                let b0 = plan.b0
+                while q < hi {
+                    if buf[q] == b0 { return q }
+                    q += 1
+                }
+            } else {
+                let m0 = plan.m0
+                let b0 = plan.b0 as int | m0
+                while q < hi {
+                    if buf[q] as int | m0 == b0 { return q }
+                    q += 1
+                }
+            }
+            return -1
+        }
+    }
     if cur.use_ufast && size >= 2 { return find_shifts2(buf, from, hi, plan) }
     let roff = plan.rare_off
     let end_pos = hi - size + roff + 1
@@ -665,10 +770,11 @@ fn find_line_end(buf: List[byte], from: int, last: int, term: byte) -> int {
     bytes_find(buf, term, end) else last
 }
 
-// Probe rare-byte density at the start of [pos, hi):
-//  -1: rare byte absent in [pos, hi) (0 matches possible in chunk)
-//   1: rare byte occurred 4 times within 512 bytes (use parallel shifts2)
-//   0: rare byte is rare (stay in SIMD bytes_find)
+// Probe rare-byte density in the first `window` bytes of [pos, hi) without
+// scanning past `window` (unbounded bytes_find on an absent uppercase letter
+// would otherwise scan all 96 KiB on every lowercase chunk).
+//   1: rare byte occurred 4 times within window (use parallel shifts2)
+//   0: rare byte is rare in window (stay in SIMD bytes_find)
 fn probe_rare_dense(buf: List[byte], pos: int, hi: int, plan: LiteralPlan) -> int {
     let size = plan.needle.len
     if size < 2 { return 0 }
@@ -677,35 +783,37 @@ fn probe_rare_dense(buf: List[byte], pos: int, hi: int, plan: LiteralPlan) -> in
     let p = pos + roff
     if p >= end_pos { return -1 }
     let window = if size >= 3 then 512 else 192
+    var w_end = p + window
+    if w_end > end_pos { w_end = end_pos }
+    var q = p
+    var count = 0
     if !plan.icase || plan.rare_byte == plan.rare_alt {
         let rb = plan.rare_byte
-        let h1 = bytes_find(buf, rb, p) else { return -1 }
-        if h1 >= end_pos { return -1 }
-        if h1 - p >= window { return 0 }
-        let h2 = bytes_find(buf, rb, h1 + 1) else { return 0 }
-        if h2 - p >= window { return 0 }
-        let h3 = bytes_find(buf, rb, h2 + 1) else { return 0 }
-        if h3 - p >= window { return 0 }
-        let h4 = bytes_find(buf, rb, h3 + 1) else { return 0 }
-        return if h4 - p < window then 1 else 0
+        while q < w_end {
+            if buf[q] == rb {
+                count += 1
+                if count == 4 { return 1 }
+            }
+            q += 1
+        }
+        return 0
     }
-    let rlo = plan.rare_byte
-    let rhi = plan.rare_alt
-    var nlo = bytes_find(buf, rlo, p) else buf.len
-    var nhi = bytes_find(buf, rhi, p) else buf.len
-    var h = if nlo < nhi then nlo else nhi
-    if h >= end_pos { return -1 }
-    if h - p >= window { return 0 }
-    var count = 1
-    while count < 4 {
-        let s = h + 1
-        if nlo < s { nlo = bytes_find(buf, rlo, s) else buf.len }
-        if nhi < s { nhi = bytes_find(buf, rhi, s) else buf.len }
-        h = if nlo < nhi then nlo else nhi
-        if h >= end_pos || h - p >= window { return 0 }
-        count += 1
+    let rmask = case_bit(plan.rare_byte as int)
+    let rtarget = plan.rare_byte as int | rmask
+    while q < w_end {
+        if buf[q] as int | rmask == rtarget {
+            count += 1
+            if count == 4 { return 1 }
+        }
+        q += 1
     }
-    1
+    0
+}
+
+fn find_term_near(buf: List[byte], from: int, last: int, term: byte) -> int {
+    var p = from
+    while p < last && buf[p] != term { p += 1 }
+    p
 }
 
 fn count_shifts2_range(
@@ -719,23 +827,45 @@ fn count_shifts2_range(
     mode: int,
     limit_rem: int,
 ) -> CountResult {
-    if plan.shifts2.len != 1024 { return CountResult { matched: 0, last_end: lo } }
+    if plan.shifts2.len != 4096 { return CountResult { matched: 0, last_end: lo } }
     let size = plan.needle.len
     let tail = size - 1
     let md2 = plan.md2
+    let fast_exact = mode == 1 && !plan.icase && size >= 2 && size <= 8
     var at = from + tail
     var matched: int = 0
     var last_end = lo
     while at < hi {
-        // Call-free inner skip loop keeps buf and shifts2 headers in registers.
-        var k = plan.shifts2[(buf[at - 1] as int & 31) << 5 | buf[at] as int & 31] as int
+        var k = plan.shifts2[(buf[at - 1] as int << 6 ^ buf[at] as int) & 4095] as int
         while k != 0 {
             at += k
             if at >= hi { return CountResult { matched: matched, last_end: last_end } }
-            k = plan.shifts2[(buf[at - 1] as int & 31) << 5 | buf[at] as int & 31] as int
+            k = plan.shifts2[(buf[at - 1] as int << 6 ^ buf[at] as int) & 4095] as int
         }
         let s = at - tail
-        if match_at(buf, s, plan) {
+        if fast_exact {
+            var ok = buf[s] == plan.b0 && buf[s + 1] == plan.b1
+            if ok && size > 2 {
+                ok = buf[s + 2] == plan.b2 &&
+                    (size < 4 || buf[s + 3] == plan.b3) &&
+                    (size < 5 || buf[s + 4] == plan.b4) &&
+                    (size < 6 || buf[s + 5] == plan.b5) &&
+                    (size < 7 || buf[s + 6] == plan.b6) &&
+                    (size < 8 || buf[s + 7] == plan.b7)
+            }
+            if ok {
+                matched += 1
+                var e = at + 1
+                if buf[e] != term { e = find_line_end(buf, e, bound, term) }
+                last_end = e
+                if matched >= limit_rem {
+                    return CountResult { matched: matched, last_end: last_end }
+                }
+                at = e + 1 + tail
+            } else {
+                at += md2
+            }
+        } else if match_at(buf, s, plan) {
             if mode == 2 {
                 matched += 1
                 last_end = at
@@ -763,12 +893,11 @@ fn count_shifts2_range(
     CountResult { matched: matched, last_end: last_end }
 }
 
-// Leaf call-free 3-way 2-byte skip loop on a 96 KiB chunk: buf.len == 98304 and
-// shifts2.len == 1024 stay proven across the entire loop so LLVM eliminates every
-// bounds check and overflow check on all 3 streams. Returns (a0, a1, u2, packed_k).
-fn skip3_96k(
+// Leaf call-free 3-way 1-byte Horspool skip loop on a 96 KiB chunk: buf.len == 98304
+// and shifts1.len == 256 stay proven across the loop so LLVM eliminates every trap.
+fn skip3_1_96k(
     buf: List[byte],
-    shifts2: List[byte],
+    shifts1: List[byte],
     a0_in: int,
     a1_in: int,
     u2_in: int,
@@ -776,7 +905,7 @@ fn skip3_96k(
     q2_lo: int,
     u2_end: int,
 ) -> (int, int, int, int) {
-    if buf.len != 98304 || shifts2.len != 1024 { return (q1, q2_lo, u2_end, 0) }
+    if buf.len != 98304 || shifts1.len != 256 { return (q1, q2_lo, u2_end, 0) }
     var a0 = a0_in
     var a1 = a1_in
     var u2 = u2_in
@@ -784,11 +913,9 @@ fn skip3_96k(
         let i0 = a0 & 65535
         let i1 = a1 & 65535
         let i2 = u2 & 32767
-        let k0 = shifts2[(buf[i0 - 1 & 65535] as int & 31) << 5 | buf[i0] as int & 31] as int
-        let k1 = shifts2[(buf[i1 - 1 & 65535] as int & 31) << 5 | buf[i1] as int & 31] as int
-        let k2 = shifts2[
-            (buf[65536 | i2 - 1 & 32767] as int & 31) << 5 | buf[65536 | i2] as int & 31,
-        ] as int
+        let k0 = shifts1[buf[i0] as int] as int
+        let k1 = shifts1[buf[i1] as int] as int
+        let k2 = shifts1[buf[65536 | i2] as int] as int
         if k0 == 0 || k1 == 0 || k2 == 0 { return (a0, a1, u2, k0 | k1 << 8 | k2 << 16) }
         a0 = i0 + k0
         a1 = i1 + k1
@@ -797,34 +924,415 @@ fn skip3_96k(
     (a0, a1, u2, 0)
 }
 
-// Leaf call-free 3-way 2-byte skip loop for arbitrary-sized buffers (e.g. small files
-// and tail chunks). Keeping it call-free prevents header reloads and eliminates shifts2 checks.
-fn skip3_any(
+// Single-pass zero-spill 3-way shifts2[4096] over a 96 KiB chunk for exact literals
+// of length 4..8: in-place & 65535 frees 3 registers, stream 2 uses 32767+u2/32768+u2
+// (0 traps, 0 and $0x7fff), and matches verify with 2 packed 32-bit word compares.
+fn count_shifts2_3way_96k_exact(
     buf: List[byte],
-    shifts2: List[byte],
-    a0_in: int,
-    a1_in: int,
-    a2_in: int,
+    pos: int,
     q1: int,
-    q2: int,
+    q2_lo: int,
+    q2_hi: int,
     last: int,
-) -> (int, int, int, int) {
-    if shifts2.len != 1024 { return (q1, q2, last, 0) }
-    var a0 = a0_in
-    var a1 = a1_in
-    var a2 = a2_in
-    while a0 < q1 && a1 < q2 && a2 < last {
-        let k0 = shifts2[(buf[a0 - 1] as int & 31) << 5 | buf[a0] as int & 31] as int
-        let k1 = shifts2[(buf[a1 - 1] as int & 31) << 5 | buf[a1] as int & 31] as int
-        let k2 = shifts2[(buf[a2 - 1] as int & 31) << 5 | buf[a2] as int & 31] as int
-        if k0 == 0 || k1 == 0 || k2 == 0 { return (a0, a1, a2, k0 | k1 << 8 | k2 << 16) }
-        a0 += k0
-        a1 += k1
-        a2 += k2
+    term: byte,
+    plan: LiteralPlan,
+) -> int {
+    if buf.len != 98304 || plan.shifts2.len != 4096 { return 0 }
+    let size = plan.needle.len
+    let tail = size - 1
+    let tail2 = size - 2
+    let md2 = plan.md2
+    let w04 = plan.w04
+    let w_end4 = plan.w_end4
+    let q1_end = q1 - 1
+    let q2_end = q2_lo - 1
+    let u2_end = last - 32768
+    var p0 = pos + tail2
+    var p1 = q1 + 1 + tail2
+    var u2 = q2_hi + 1 + tail - 32768
+    var matched: int = 0
+    while p0 < q1_end && p1 < q2_end && u2 < u2_end {
+        if buf.len != 98304 || plan.shifts2.len != 4096 { break }
+        var k0 = 1
+        var k1 = 1
+        var k2 = 1
+        while p0 < q1_end && p1 < q2_end && u2 < u2_end {
+            p0 = p0 & 65535
+            p1 = p1 & 65535
+            u2 = u2 & 65535
+            k0 = plan.shifts2[(buf[p0] as int << 6 ^ buf[p0 + 1] as int) & 4095] as int
+            k1 = plan.shifts2[(buf[p1] as int << 6 ^ buf[p1 + 1] as int) & 4095] as int
+            k2 = plan.shifts2[(buf[32767 + u2] as int << 6 ^ buf[32768 + u2] as int) & 4095] as int
+            if k0 == 0 || k1 == 0 || k2 == 0 { break }
+            p0 += k0
+            p1 += k1
+            u2 += k2
+        }
+        if p0 >= q1_end || p1 >= q2_end || u2 >= u2_end { break }
+        if k0 == 0 {
+            let s0 = p0 - tail2 & 65535
+            let e0 = p0 - 2 & 65535
+            let w4a = buf[s0] as int |
+                buf[s0 + 1] as int << 8 |
+                buf[s0 + 2] as int << 16 |
+                buf[s0 + 3] as int << 24
+            let w4b = buf[e0] as int |
+                buf[e0 + 1] as int << 8 |
+                buf[e0 + 2] as int << 16 |
+                buf[e0 + 3] as int << 24
+            if w4a == w04 && w4b == w_end4 {
+                matched += 1
+                var e = p0 + 2
+                if buf[e & 65535] != term {
+                    var lim = e + 48
+                    if lim > q1 { lim = q1 }
+                    while e + 4 <= lim {
+                        let ei = e & 65535
+                        if buf[ei] == term { break }
+                        if buf[ei + 1] == term { e = ei + 1; break }
+                        if buf[ei + 2] == term { e = ei + 2; break }
+                        if buf[ei + 3] == term { e = ei + 3; break }
+                        e = ei + 4
+                    }
+                    while e < lim && buf[e & 65535] != term { e = (e & 65535) + 1 }
+                    if buf[e & 65535] != term { e = bytes_find(buf, term, e) else q1 }
+                }
+                p0 = e + 1 + tail2
+            } else {
+                p0 += md2
+            }
+        } else {
+            p0 += k0
+        }
+        if k1 == 0 {
+            if buf.len != 98304 { break }
+            let s1 = p1 - tail2 & 65535
+            let e1 = p1 - 2 & 65535
+            let w4a = buf[s1] as int |
+                buf[s1 + 1] as int << 8 |
+                buf[s1 + 2] as int << 16 |
+                buf[s1 + 3] as int << 24
+            let w4b = buf[e1] as int |
+                buf[e1 + 1] as int << 8 |
+                buf[e1 + 2] as int << 16 |
+                buf[e1 + 3] as int << 24
+            if w4a == w04 && w4b == w_end4 {
+                matched += 1
+                var e = p1 + 2
+                if buf[e & 65535] != term {
+                    var lim = e + 48
+                    if lim > q2_lo { lim = q2_lo }
+                    while e + 4 <= lim {
+                        let ei = e & 65535
+                        if buf[ei] == term { break }
+                        if buf[ei + 1] == term { e = ei + 1; break }
+                        if buf[ei + 2] == term { e = ei + 2; break }
+                        if buf[ei + 3] == term { e = ei + 3; break }
+                        e = ei + 4
+                    }
+                    while e < lim && buf[e & 65535] != term { e = (e & 65535) + 1 }
+                    if buf[e & 65535] != term { e = bytes_find(buf, term, e) else q2_lo }
+                }
+                p1 = e + 1 + tail2
+            } else {
+                p1 += md2
+            }
+        } else {
+            p1 += k1
+        }
+        if k2 == 0 {
+            if buf.len != 98304 { break }
+            let i2 = u2 & 65535
+            let sv2 = u2 - tail + 4 & 65535
+            let w4a = buf[32764 + sv2] as int |
+                buf[32765 + sv2] as int << 8 |
+                buf[32766 + sv2] as int << 16 |
+                buf[32767 + sv2] as int << 24
+            let w4b = buf[32765 + i2] as int |
+                buf[32766 + i2] as int << 8 |
+                buf[32767 + i2] as int << 16 |
+                buf[32768 + i2] as int << 24
+            if w4a == w04 && w4b == w_end4 {
+                matched += 1
+                var ue = i2 + 1
+                if buf[32768 + (ue & 65535)] != term {
+                    var ulim = ue + 48
+                    if ulim > u2_end { ulim = u2_end }
+                    while ue + 4 <= ulim {
+                        let ea = ue + 4 & 65535
+                        if buf[32764 + ea] == term { break }
+                        if buf[32765 + ea] == term { ue = ea - 3; break }
+                        if buf[32766 + ea] == term { ue = ea - 2; break }
+                        if buf[32767 + ea] == term { ue = ea - 1; break }
+                        ue = ea
+                    }
+                    while ue < ulim && buf[32768 + (ue & 65535)] != term {
+                        ue = (ue & 65535) + 1
+                    }
+                    if buf[32768 + (ue & 65535)] != term {
+                        ue = (bytes_find(buf, term, 32768 + ue) else last) - 32768
+                    }
+                }
+                u2 = ue + 1 + tail
+            } else {
+                u2 += md2
+            }
+        } else {
+            u2 += k2
+        }
     }
-    (a0, a1, a2, 0)
+    if p0 < q1_end {
+        matched += count_shifts2_range(
+            buf,
+            p0 - tail2,
+            pos,
+            q1,
+            q1,
+            term,
+            plan,
+            1,
+            buf.len + 1,
+        ).matched
+    }
+    if p1 < q2_end {
+        matched += count_shifts2_range(
+            buf,
+            p1 - tail2,
+            q1 + 1,
+            q2_lo,
+            q2_lo,
+            term,
+            plan,
+            1,
+            buf.len + 1,
+        ).matched
+    }
+    if u2 < u2_end {
+        matched += count_shifts2_range(
+            buf,
+            32768 + u2 - tail,
+            q2_hi + 1,
+            last,
+            last,
+            term,
+            plan,
+            1,
+            buf.len + 1,
+        ).matched
+    }
+    matched
 }
 
+// Single-pass zero-spill 3-way shifts2[4096] over a 96 KiB chunk for case-insensitive
+// literals of length 4..8, using 2 masked 32-bit word compares.
+fn count_shifts2_3way_96k_icase(
+    buf: List[byte],
+    pos: int,
+    q1: int,
+    q2_lo: int,
+    q2_hi: int,
+    last: int,
+    term: byte,
+    plan: LiteralPlan,
+) -> int {
+    if buf.len != 98304 || plan.shifts2.len != 4096 { return 0 }
+    let size = plan.needle.len
+    let tail = size - 1
+    let tail2 = size - 2
+    let md2 = plan.md2
+    let w04 = plan.w04
+    let m04 = plan.m04
+    let w_end4 = plan.w_end4
+    let m_end4 = plan.m_end4
+    let q1_end = q1 - 1
+    let q2_end = q2_lo - 1
+    let u2_end = last - 32768
+    var p0 = pos + tail2
+    var p1 = q1 + 1 + tail2
+    var u2 = q2_hi + 1 + tail - 32768
+    var matched: int = 0
+    while p0 < q1_end && p1 < q2_end && u2 < u2_end {
+        if buf.len != 98304 || plan.shifts2.len != 4096 { break }
+        var k0 = 1
+        var k1 = 1
+        var k2 = 1
+        while p0 < q1_end && p1 < q2_end && u2 < u2_end {
+            p0 = p0 & 65535
+            p1 = p1 & 65535
+            u2 = u2 & 65535
+            k0 = plan.shifts2[(buf[p0] as int << 6 ^ buf[p0 + 1] as int) & 4095] as int
+            k1 = plan.shifts2[(buf[p1] as int << 6 ^ buf[p1 + 1] as int) & 4095] as int
+            k2 = plan.shifts2[(buf[32767 + u2] as int << 6 ^ buf[32768 + u2] as int) & 4095] as int
+            if k0 == 0 || k1 == 0 || k2 == 0 { break }
+            p0 += k0
+            p1 += k1
+            u2 += k2
+        }
+        if p0 >= q1_end || p1 >= q2_end || u2 >= u2_end { break }
+        if k0 == 0 {
+            let s0 = p0 - tail2 & 65535
+            let e0 = p0 - 2 & 65535
+            let w4a = buf[s0] as int |
+                buf[s0 + 1] as int << 8 |
+                buf[s0 + 2] as int << 16 |
+                buf[s0 + 3] as int << 24 |
+                m04
+            let w4b = buf[e0] as int |
+                buf[e0 + 1] as int << 8 |
+                buf[e0 + 2] as int << 16 |
+                buf[e0 + 3] as int << 24 |
+                m_end4
+            if w4a == w04 && w4b == w_end4 {
+                matched += 1
+                var e = p0 + 2
+                if buf[e & 65535] != term {
+                    var lim = e + 48
+                    if lim > q1 { lim = q1 }
+                    while e + 4 <= lim {
+                        let ei = e & 65535
+                        if buf[ei] == term { break }
+                        if buf[ei + 1] == term { e = ei + 1; break }
+                        if buf[ei + 2] == term { e = ei + 2; break }
+                        if buf[ei + 3] == term { e = ei + 3; break }
+                        e = ei + 4
+                    }
+                    while e < lim && buf[e & 65535] != term { e = (e & 65535) + 1 }
+                    if buf[e & 65535] != term { e = bytes_find(buf, term, e) else q1 }
+                }
+                p0 = e + 1 + tail2
+            } else {
+                p0 += md2
+            }
+        } else {
+            p0 += k0
+        }
+        if k1 == 0 {
+            if buf.len != 98304 { break }
+            let s1 = p1 - tail2 & 65535
+            let e1 = p1 - 2 & 65535
+            let w4a = buf[s1] as int |
+                buf[s1 + 1] as int << 8 |
+                buf[s1 + 2] as int << 16 |
+                buf[s1 + 3] as int << 24 |
+                m04
+            let w4b = buf[e1] as int |
+                buf[e1 + 1] as int << 8 |
+                buf[e1 + 2] as int << 16 |
+                buf[e1 + 3] as int << 24 |
+                m_end4
+            if w4a == w04 && w4b == w_end4 {
+                matched += 1
+                var e = p1 + 2
+                if buf[e & 65535] != term {
+                    var lim = e + 48
+                    if lim > q2_lo { lim = q2_lo }
+                    while e + 4 <= lim {
+                        let ei = e & 65535
+                        if buf[ei] == term { break }
+                        if buf[ei + 1] == term { e = ei + 1; break }
+                        if buf[ei + 2] == term { e = ei + 2; break }
+                        if buf[ei + 3] == term { e = ei + 3; break }
+                        e = ei + 4
+                    }
+                    while e < lim && buf[e & 65535] != term { e = (e & 65535) + 1 }
+                    if buf[e & 65535] != term { e = bytes_find(buf, term, e) else q2_lo }
+                }
+                p1 = e + 1 + tail2
+            } else {
+                p1 += md2
+            }
+        } else {
+            p1 += k1
+        }
+        if k2 == 0 {
+            if buf.len != 98304 { break }
+            let i2 = u2 & 65535
+            let sv2 = u2 - tail + 4 & 65535
+            let w4a = buf[32764 + sv2] as int |
+                buf[32765 + sv2] as int << 8 |
+                buf[32766 + sv2] as int << 16 |
+                buf[32767 + sv2] as int << 24 |
+                m04
+            let w4b = buf[32765 + i2] as int |
+                buf[32766 + i2] as int << 8 |
+                buf[32767 + i2] as int << 16 |
+                buf[32768 + i2] as int << 24 |
+                m_end4
+            if w4a == w04 && w4b == w_end4 {
+                matched += 1
+                var ue = i2 + 1
+                if buf[32768 + (ue & 65535)] != term {
+                    var ulim = ue + 48
+                    if ulim > u2_end { ulim = u2_end }
+                    while ue + 4 <= ulim {
+                        let ea = ue + 4 & 65535
+                        if buf[32764 + ea] == term { break }
+                        if buf[32765 + ea] == term { ue = ea - 3; break }
+                        if buf[32766 + ea] == term { ue = ea - 2; break }
+                        if buf[32767 + ea] == term { ue = ea - 1; break }
+                        ue = ea
+                    }
+                    while ue < ulim && buf[32768 + (ue & 65535)] != term {
+                        ue = (ue & 65535) + 1
+                    }
+                    if buf[32768 + (ue & 65535)] != term {
+                        ue = (bytes_find(buf, term, 32768 + ue) else last) - 32768
+                    }
+                }
+                u2 = ue + 1 + tail
+            } else {
+                u2 += md2
+            }
+        } else {
+            u2 += k2
+        }
+    }
+    if p0 < q1_end {
+        matched += count_shifts2_range(
+            buf,
+            p0 - tail2,
+            pos,
+            q1,
+            q1,
+            term,
+            plan,
+            1,
+            buf.len + 1,
+        ).matched
+    }
+    if p1 < q2_end {
+        matched += count_shifts2_range(
+            buf,
+            p1 - tail2,
+            q1 + 1,
+            q2_lo,
+            q2_lo,
+            term,
+            plan,
+            1,
+            buf.len + 1,
+        ).matched
+    }
+    if u2 < u2_end {
+        matched += count_shifts2_range(
+            buf,
+            32768 + u2 - tail,
+            q2_hi + 1,
+            last,
+            last,
+            term,
+            plan,
+            1,
+            buf.len + 1,
+        ).matched
+    }
+    matched
+}
+
+// Whole-slab zero-trap auto-vectorizable 3-byte trigram existence checks (512 B / 256 B slabs).
+// Guarding `if buf.len >= OFF + SPAN + 2` positively with a constant 0..SPAN trip count lets
+// Wolf's rangeopt prove every load in-bounds (0 jae, 0 jo) and LLVM vectorize at VF=16 (32 B/iter)
+// with zero runtime guards and zero scalar epilogue. 512 B slabs minimize scalar rescan on hits.
 fn count_shifts2_3way_96k(
     buf: List[byte],
     pos: int,
@@ -835,55 +1343,68 @@ fn count_shifts2_3way_96k(
     term: byte,
     plan: LiteralPlan,
 ) -> int {
-    if buf.len != 98304 || plan.shifts2.len != 1024 { return 0 }
     let size = plan.needle.len
-    let tail = size - 1
+    if buf.len != 98304 || plan.shifts2.len != 4096 { return 0 }
+    let tail2 = size - 2
     let md2 = plan.md2
-    var a0 = pos + tail
-    var a1 = q1 + 1 + tail
-    var u2 = q2_hi + 1 + tail - 65536
-    let u2_end = last - 65536
+    let q1_end = q1 - 1
+    let q2_end = q2_lo - 1
+    let u2_end = last - 1 - 65536
+    var p0 = pos + tail2
+    var p1 = q1 + 1 + tail2
+    var u2 = q2_hi + 1 + tail2 - 65536
     var matched: int = 0
-    while a0 < q1 && a1 < q2_lo && u2 < u2_end {
-        let (na0, na1, nu2, km) = skip3_96k(buf, plan.shifts2, a0, a1, u2, q1, q2_lo, u2_end)
-        a0 = na0
-        a1 = na1
-        u2 = nu2
-        if a0 >= q1 || a1 >= q2_lo || u2 >= u2_end { break }
-        let k0 = km & 255
-        let k1 = km >> 8 & 255
-        let k2 = km >> 16 & 255
+    while p0 < q1_end && p1 < q2_end && u2 < u2_end {
+        if buf.len != 98304 || plan.shifts2.len != 4096 { break }
+        var k0 = 1
+        var k1 = 1
+        var k2 = 1
+        while p0 < q1_end && p1 < q2_end && u2 < u2_end {
+            let i0 = p0 & 65535
+            let i1 = p1 & 65535
+            let i2 = u2 & 32767
+            k0 = plan.shifts2[(buf[i0] as int << 6 ^ buf[i0 + 1] as int) & 4095] as int
+            k1 = plan.shifts2[(buf[i1] as int << 6 ^ buf[i1 + 1] as int) & 4095] as int
+            k2 = plan.shifts2[
+                (buf[65536 | i2] as int << 6 ^ buf[65536 | i2 + 1 & 32767] as int) & 4095,
+            ] as int
+            if k0 == 0 || k1 == 0 || k2 == 0 { break }
+            p0 = i0 + k0
+            p1 = i1 + k1
+            u2 = i2 + k2
+        }
+        if p0 >= q1_end || p1 >= q2_end || u2 >= u2_end { break }
         if k0 == 0 {
-            if match_at(buf, a0 - tail, plan) {
+            if match_at(buf, p0 - tail2, plan) {
                 matched += 1
-                var e = a0 + 1
+                var e = p0 + 2
                 if buf[e] != term { e = find_line_end(buf, e, q1, term) }
-                a0 = e + 1 + tail
+                p0 = e + 1 + tail2
             } else {
-                a0 += md2
+                p0 += md2
             }
         } else {
-            a0 += k0
+            p0 += k0
         }
         if k1 == 0 {
-            if match_at(buf, a1 - tail, plan) {
+            if match_at(buf, p1 - tail2, plan) {
                 matched += 1
-                var e = a1 + 1
+                var e = p1 + 2
                 if buf[e] != term { e = find_line_end(buf, e, q2_lo, term) }
-                a1 = e + 1 + tail
+                p1 = e + 1 + tail2
             } else {
-                a1 += md2
+                p1 += md2
             }
         } else {
-            a1 += k1
+            p1 += k1
         }
         if k2 == 0 {
-            let a2 = 65536 + u2
-            if match_at(buf, a2 - tail, plan) {
+            let p2 = 65536 + u2
+            if match_at(buf, p2 - tail2, plan) {
                 matched += 1
-                var e = a2 + 1
+                var e = p2 + 2
                 if buf[e] != term { e = find_line_end(buf, e, last, term) }
-                u2 = e + 1 + tail - 65536
+                u2 = e + 1 + tail2 - 65536
             } else {
                 u2 += md2
             }
@@ -891,14 +1412,14 @@ fn count_shifts2_3way_96k(
             u2 += k2
         }
     }
-    if a0 < q1 {
-        let r0 = count_shifts2_range(buf, a0 - tail, pos, q1, q1, term, plan, 1, buf.len + 1)
+    if p0 < q1_end {
+        let r0 = count_shifts2_range(buf, p0 - tail2, pos, q1, q1, term, plan, 1, buf.len + 1)
         matched += r0.matched
     }
-    if a1 < q2_lo {
+    if p1 < q2_end {
         let r1 = count_shifts2_range(
             buf,
-            a1 - tail,
+            p1 - tail2,
             q1 + 1,
             q2_lo,
             q2_lo,
@@ -912,7 +1433,7 @@ fn count_shifts2_3way_96k(
     if u2 < u2_end {
         let r2 = count_shifts2_range(
             buf,
-            65536 + u2 - tail,
+            65536 + u2 - tail2,
             q2_hi + 1,
             last,
             last,
@@ -935,90 +1456,81 @@ fn count_shifts2_3way_exact_sub(
     term: byte,
     plan: LiteralPlan,
 ) -> int {
-    if plan.shifts2.len != 1024 { return 0 }
+    if plan.shifts2.len != 4096 { return 0 }
     let size = plan.needle.len
-    let tail = size - 1
+    let tail2 = size - 2
     let md2 = plan.md2
-    var a0 = pos + tail
-    var a1 = q1 + 1 + tail
-    var a2 = q2 + 1 + tail
+    let q1_end = q1 - 1
+    let q2_end = q2 - 1
+    let l_end = last - 1
+    var p0 = pos + tail2
+    var p1 = q1 + 1 + tail2
+    var p2 = q2 + 1 + tail2
     var matched: int = 0
-    while a0 < q1 && a1 < q2 && a2 < last {
-        let (na0, na1, na2, km) = skip3_any(buf, plan.shifts2, a0, a1, a2, q1, q2, last)
-        a0 = na0
-        a1 = na1
-        a2 = na2
-        if a0 >= q1 || a1 >= q2 || a2 >= last { break }
-        let k0 = km & 255
-        let k1 = km >> 8 & 255
-        let k2 = km >> 16 & 255
+    while p0 < q1_end && p1 < q2_end && p2 < l_end {
+        if plan.shifts2.len != 4096 { break }
+        var k0 = 1
+        var k1 = 1
+        var k2 = 1
+        while p0 < q1_end && p1 < q2_end && p2 < l_end {
+            k0 = plan.shifts2[(buf[p0] as int << 6 ^ buf[p0 + 1] as int) & 4095] as int
+            k1 = plan.shifts2[(buf[p1] as int << 6 ^ buf[p1 + 1] as int) & 4095] as int
+            k2 = plan.shifts2[(buf[p2] as int << 6 ^ buf[p2 + 1] as int) & 4095] as int
+            if k0 == 0 || k1 == 0 || k2 == 0 { break }
+            p0 += k0
+            p1 += k1
+            p2 += k2
+        }
+        if p0 >= q1_end || p1 >= q2_end || p2 >= l_end { break }
         if k0 == 0 {
-            if match_at(buf, a0 - tail, plan) {
+            if match_at(buf, p0 - tail2, plan) {
                 matched += 1
-                var e = a0 + 1
+                var e = p0 + 2
                 if buf[e] != term { e = find_line_end(buf, e, q1, term) }
-                a0 = e + 1 + tail
+                p0 = e + 1 + tail2
             } else {
-                a0 += md2
+                p0 += md2
             }
         } else {
-            a0 += k0
+            p0 += k0
         }
         if k1 == 0 {
-            if match_at(buf, a1 - tail, plan) {
+            if match_at(buf, p1 - tail2, plan) {
                 matched += 1
-                var e = a1 + 1
+                var e = p1 + 2
                 if buf[e] != term { e = find_line_end(buf, e, q2, term) }
-                a1 = e + 1 + tail
+                p1 = e + 1 + tail2
             } else {
-                a1 += md2
+                p1 += md2
             }
         } else {
-            a1 += k1
+            p1 += k1
         }
         if k2 == 0 {
-            if match_at(buf, a2 - tail, plan) {
+            if match_at(buf, p2 - tail2, plan) {
                 matched += 1
-                var e = a2 + 1
+                var e = p2 + 2
                 if buf[e] != term { e = find_line_end(buf, e, last, term) }
-                a2 = e + 1 + tail
+                p2 = e + 1 + tail2
             } else {
-                a2 += md2
+                p2 += md2
             }
         } else {
-            a2 += k2
+            p2 += k2
         }
     }
-    if a0 < q1 {
-        matched += count_shifts2_range(
-            buf,
-            a0 - tail,
-            pos,
-            q1,
-            q1,
-            term,
-            plan,
-            1,
-            buf.len + 1,
-        ).matched
+    if p0 < q1_end {
+        let r0 = count_shifts2_range(buf, p0 - tail2, pos, q1, q1, term, plan, 1, buf.len + 1)
+        matched += r0.matched
     }
-    if a1 < q2 {
-        matched += count_shifts2_range(
-            buf,
-            a1 - tail,
-            q1 + 1,
-            q2,
-            q2,
-            term,
-            plan,
-            1,
-            buf.len + 1,
-        ).matched
+    if p1 < q2_end {
+        let r1 = count_shifts2_range(buf, p1 - tail2, q1 + 1, q2, q2, term, plan, 1, buf.len + 1)
+        matched += r1.matched
     }
-    if a2 < last {
-        matched += count_shifts2_range(
+    if p2 < l_end {
+        let r2 = count_shifts2_range(
             buf,
-            a2 - tail,
+            p2 - tail2,
             q2 + 1,
             last,
             last,
@@ -1026,7 +1538,8 @@ fn count_shifts2_3way_exact_sub(
             plan,
             1,
             buf.len + 1,
-        ).matched
+        )
+        matched += r2.matched
     }
     matched
 }
@@ -1048,22 +1561,38 @@ fn count_shifts2_3way(
         last > 65536 &&
         last < 98304 &&
         plan.needle.len >= 2 &&
-        plan.shifts2.len == 1024 {
+        plan.shifts2.len == 4096 {
         let q1 = bytes_find(buf, term, pos + span / 3) else last
         var q2_lo = 65535
         while q2_lo > q1 && buf[q2_lo] != term { q2_lo -= 1 }
         let q2_hi = bytes_find(buf, term, 65536) else last
         if q1 > pos && q1 < q2_lo && q2_lo < 65536 && q2_hi >= 65536 && q2_hi < last {
-            var total = count_shifts2_3way_96k(buf, pos, q1, q2_lo, q2_hi, last, term, plan)
-            // Single line straddling byte 65536: [q2_lo + 1 .. q2_hi).
-            if q2_hi - (q2_lo + 1) >= plan.needle.len {
+            let size = plan.needle.len
+            var total = if size >= 4 && size <= 8 {
+                if !plan.icase {
+                    count_shifts2_3way_96k_exact(buf, pos, q1, q2_lo, q2_hi, last, term, plan)
+                } else {
+                    count_shifts2_3way_96k_icase(buf, pos, q1, q2_lo, q2_hi, last, term, plan)
+                }
+            } else {
+                count_shifts2_3way_96k(buf, pos, q1, q2_lo, q2_hi, last, term, plan)
+            }
+            if q2_hi - (q2_lo + 1) >= size {
                 if find_shifts2(buf, q2_lo + 1, q2_hi, plan) >= 0 { total += 1 }
             }
             return total
         }
     }
-    let q1 = bytes_find(buf, term, pos + span / 3) else last
-    let q2 = bytes_find(buf, term, pos + span / 3 * 2) else last
+    let q1 = if span < 4096 {
+        find_term_near(buf, pos + span / 3, last, term)
+    } else {
+        bytes_find(buf, term, pos + span / 3) else last
+    }
+    let q2 = if span < 4096 {
+        find_term_near(buf, pos + span / 3 * 2, last, term)
+    } else {
+        bytes_find(buf, term, pos + span / 3 * 2) else last
+    }
     if q1 >= q2 || q2 >= last {
         let hi = if mode == 2 then last + 1 else last
         return count_shifts2_range(buf, pos, lo, hi, last, term, plan, mode, buf.len + 1).matched
@@ -1083,17 +1612,17 @@ fn count_shifts2_3way(
     var matched: int = 0
     while a0 < hi0 && a1 < hi1 && a2 < hi2 {
         // Call-free 3-way skip loop: all 3 cursors, bounds, and slice headers fit in registers.
-        var k0 = plan.shifts2[(buf[a0 - 1] as int & 31) << 5 | buf[a0] as int & 31] as int
-        var k1 = plan.shifts2[(buf[a1 - 1] as int & 31) << 5 | buf[a1] as int & 31] as int
-        var k2 = plan.shifts2[(buf[a2 - 1] as int & 31) << 5 | buf[a2] as int & 31] as int
+        var k0 = plan.shifts2[(buf[a0 - 1] as int << 6 ^ buf[a0] as int) & 4095] as int
+        var k1 = plan.shifts2[(buf[a1 - 1] as int << 6 ^ buf[a1] as int) & 4095] as int
+        var k2 = plan.shifts2[(buf[a2 - 1] as int << 6 ^ buf[a2] as int) & 4095] as int
         while k0 != 0 && k1 != 0 && k2 != 0 {
             a0 += k0
             a1 += k1
             a2 += k2
             if a0 >= hi0 || a1 >= hi1 || a2 >= hi2 { break }
-            k0 = plan.shifts2[(buf[a0 - 1] as int & 31) << 5 | buf[a0] as int & 31] as int
-            k1 = plan.shifts2[(buf[a1 - 1] as int & 31) << 5 | buf[a1] as int & 31] as int
-            k2 = plan.shifts2[(buf[a2 - 1] as int & 31) << 5 | buf[a2] as int & 31] as int
+            k0 = plan.shifts2[(buf[a0 - 1] as int << 6 ^ buf[a0] as int) & 4095] as int
+            k1 = plan.shifts2[(buf[a1 - 1] as int << 6 ^ buf[a1] as int) & 4095] as int
+            k2 = plan.shifts2[(buf[a2 - 1] as int << 6 ^ buf[a2] as int) & 4095] as int
         }
         if a0 >= hi0 || a1 >= hi1 || a2 >= hi2 { break }
         if k0 == 0 {
@@ -1234,7 +1763,7 @@ pub fn count_lines_plan(
         let wtail = wsize - 1
         if limit_rem - matched > last - pos + 1 &&
             last - pos >= 2048 &&
-            whole_plan.shifts2.len >= 1024 {
+            whole_plan.shifts2.len == 4096 {
             let density = probe_rare_dense(buf, pos, hi, whole_plan)
             if density < 0 { return CountResult { matched: matched, last_end: last_end } }
             if density > 0 {
@@ -1251,7 +1780,7 @@ pub fn count_lines_plan(
             if matched >= limit_rem { return CountResult { matched: matched, last_end: last_end } }
             pos = last_end
         }
-        if cur.use_ufast && whole_plan.shifts2.len >= 1024 {
+        if cur.use_ufast && whole_plan.shifts2.len == 4096 {
             let r = count_shifts2_range(
                 buf,
                 pos,
@@ -1271,7 +1800,7 @@ pub fn count_lines_plan(
     let size = plan.needle.len
     if size == 0 { return CountResult { matched: 0, last_end: lo } }
     var pos = lo
-    if limit_rem > last - pos + 1 && last - pos >= 2048 && size >= 2 && plan.shifts2.len == 1024 {
+    if limit_rem > last - pos + 1 && last - pos >= 2048 && size >= 2 && plan.shifts2.len == 4096 {
         let density = probe_rare_dense(buf, pos, last, plan)
         if density < 0 { return CountResult { matched: 0, last_end: lo } }
         if density > 0 {
@@ -1281,7 +1810,7 @@ pub fn count_lines_plan(
     }
     if last - pos < 2048 &&
         size >= 3 &&
-        plan.shifts2.len == 1024 &&
+        plan.shifts2.len == 4096 &&
         byte_rank(plan.rare_byte as int) >= 50 {
         if limit_rem > last - pos + 1 && last - pos >= 512 {
             matched = count_shifts2_3way(buf, pos, lo, last, term, plan, mode)
@@ -1302,7 +1831,7 @@ pub fn count_lines_plan(
         if matched >= limit_rem { return CountResult { matched: matched, last_end: last_end } }
         pos = last_end + 1
     }
-    if cur.use_ufast && size >= 2 && plan.shifts2.len >= 1024 {
+    if cur.use_ufast && size >= 2 && plan.shifts2.len == 4096 {
         let r = count_shifts2_range(buf, pos, lo, last, last, term, plan, mode, limit_rem - matched)
         return CountResult { matched: matched + r.matched, last_end: r.last_end }
     }
@@ -1339,18 +1868,16 @@ fn put_span(mut out: List[int], used: int, st: int, en: int) -> int {
     used + 1
 }
 
-fn collect_hit(
+fn collect_hit_verified(
     buf: List[byte],
     a: int,
     tail: int,
     bound: int,
     term: byte,
-    plan: LiteralPlan,
     mut ls: LineSpans,
     part: int,
 ) -> int {
     let s = a - tail
-    if !match_at(buf, s, plan) { return a + plan.md2 }
     let prev = if part == 0 {
         ls.p0
     } else if part == 1 {
@@ -1392,6 +1919,21 @@ fn collect_hit(
     en + 1 + tail
 }
 
+fn collect_hit(
+    buf: List[byte],
+    a: int,
+    tail: int,
+    bound: int,
+    term: byte,
+    plan: LiteralPlan,
+    mut ls: LineSpans,
+    part: int,
+) -> int {
+    let s = a - tail
+    if !match_at(buf, s, plan) { return a + plan.md2 }
+    collect_hit_verified(buf, a, tail, bound, term, mut ls, part)
+}
+
 fn collect_shifts2_range(
     buf: List[byte],
     from: int,
@@ -1402,7 +1944,7 @@ fn collect_shifts2_range(
     mut out: List[int],
     used_in: int,
 ) -> int {
-    if plan.shifts2.len != 1024 { return used_in }
+    if plan.shifts2.len != 4096 { return used_in }
     let size = plan.needle.len
     let tail = size - 1
     let md2 = plan.md2
@@ -1410,11 +1952,11 @@ fn collect_shifts2_range(
     var prev = prev_in
     var used = used_in
     while at < bound {
-        var k = plan.shifts2[(buf[at - 1] as int & 31) << 5 | buf[at] as int & 31] as int
+        var k = plan.shifts2[(buf[at - 1] as int << 6 ^ buf[at] as int) & 4095] as int
         while k != 0 {
             at += k
             if at >= bound { return used }
-            k = plan.shifts2[(buf[at - 1] as int & 31) << 5 | buf[at] as int & 31] as int
+            k = plan.shifts2[(buf[at - 1] as int << 6 ^ buf[at] as int) & 4095] as int
         }
         let s = at - tail
         if match_at(buf, s, plan) {
@@ -1440,44 +1982,185 @@ fn collect_lines_3way_96k(
     plan: LiteralPlan,
     mut ls: LineSpans,
 ) {
-    let tail = plan.needle.len - 1
-    var a0 = lo + tail
-    var a1 = q1 + 1 + tail
-    var u2 = q2_hi + 1 + tail - 65536
-    let u2_end = last - 65536
+    if buf.len != 98304 || plan.shifts2.len != 4096 { return }
+    let size = plan.needle.len
+    let tail = size - 1
+    let tail2 = size - 2
+    let md2 = plan.md2
+    let inline_exact = !plan.icase && size >= 2 && size <= 8
+    let inline_icase = plan.icase && size >= 2 && size <= 8
+    let q1_end = q1 - 1
+    let q2_end = q2_lo - 1
+    let u2_end = last - 1 - 65536
+    var p0 = lo + tail2
+    var p1 = q1 + 1 + tail2
+    var u2 = q2_hi + 1 + tail2 - 65536
     ls.p0 = lo
     ls.p1 = q1 + 1
     ls.p2 = q2_hi + 1
-    while a0 < q1 && a1 < q2_lo && u2 < u2_end {
-        let (na0, na1, nu2, km) = skip3_96k(buf, plan.shifts2, a0, a1, u2, q1, q2_lo, u2_end)
-        a0 = na0
-        a1 = na1
-        u2 = nu2
-        if a0 >= q1 || a1 >= q2_lo || u2 >= u2_end { break }
-        let k0 = km & 255
-        let k1 = km >> 8 & 255
-        let k2 = km >> 16 & 255
-        a0 = if k0 == 0 {
-            collect_hit(buf, a0, tail, q1, term, plan, mut ls, 0)
-        } else {
-            a0 + k0
+    while p0 < q1_end && p1 < q2_end && u2 < u2_end {
+        if buf.len != 98304 || plan.shifts2.len != 4096 { break }
+        var k0 = 1
+        var k1 = 1
+        var k2 = 1
+        while p0 < q1_end && p1 < q2_end && u2 < u2_end {
+            let i0 = p0 & 65535
+            let i1 = p1 & 65535
+            let i2 = u2 & 32767
+            k0 = plan.shifts2[(buf[i0] as int << 6 ^ buf[i0 + 1] as int) & 4095] as int
+            k1 = plan.shifts2[(buf[i1] as int << 6 ^ buf[i1 + 1] as int) & 4095] as int
+            k2 = plan.shifts2[
+                (buf[65536 | i2] as int << 6 ^ buf[65536 | i2 + 1 & 32767] as int) & 4095,
+            ] as int
+            if k0 == 0 || k1 == 0 || k2 == 0 { break }
+            p0 = i0 + k0
+            p1 = i1 + k1
+            u2 = i2 + k2
         }
-        a1 = if k1 == 0 {
-            collect_hit(buf, a1, tail, q2_lo, term, plan, mut ls, 1)
+        if p0 >= q1_end || p1 >= q2_end || u2 >= u2_end { break }
+        if k0 == 0 {
+            if inline_exact {
+                let s0 = p0 - tail2 & 65535
+                var ok = buf[s0] == plan.b0 && buf[s0 + 1] == plan.b1
+                if ok && size > 2 {
+                    ok = buf[s0 + 2] == plan.b2 &&
+                        (size < 4 || buf[s0 + 3] == plan.b3) &&
+                        (size < 5 || buf[s0 + 4] == plan.b4) &&
+                        (size < 6 || buf[s0 + 5] == plan.b5) &&
+                        (size < 7 || buf[s0 + 6] == plan.b6) &&
+                        (size < 8 || buf[s0 + 7] == plan.b7)
+                }
+                p0 = if ok {
+                    collect_hit_verified(buf, p0 + 1, tail, q1, term, mut ls, 0) - 1
+                } else {
+                    p0 + md2
+                }
+            } else if inline_icase {
+                let s0 = p0 - tail2 & 65535
+                var ok = buf[s0] as int | plan.m0 == plan.b0 as int &&
+                    buf[s0 + 1] as int | plan.m1 == plan.b1 as int
+                if ok && size > 2 {
+                    ok = buf[s0 + 2] as int | plan.m2 == plan.b2 as int &&
+                        (size < 4 || buf[s0 + 3] as int | plan.m3 == plan.b3 as int) &&
+                        (size < 5 || buf[s0 + 4] as int | plan.m4 == plan.b4 as int) &&
+                        (size < 6 || buf[s0 + 5] as int | plan.m5 == plan.b5 as int) &&
+                        (size < 7 || buf[s0 + 6] as int | plan.m6 == plan.b6 as int) &&
+                        (size < 8 || buf[s0 + 7] as int | plan.m7 == plan.b7 as int)
+                }
+                p0 = if ok {
+                    collect_hit_verified(buf, p0 + 1, tail, q1, term, mut ls, 0) - 1
+                } else {
+                    p0 + md2
+                }
+            } else {
+                p0 = collect_hit(buf, p0 + 1, tail, q1, term, plan, mut ls, 0) - 1
+            }
         } else {
-            a1 + k1
+            p0 += k0
         }
-        u2 = if k2 == 0 {
-            collect_hit(buf, 65536 + u2, tail, last, term, plan, mut ls, 2) - 65536
+        if k1 == 0 {
+            if buf.len != 98304 { break }
+            if inline_exact {
+                let s1 = p1 - tail2 & 65535
+                var ok = buf[s1] == plan.b0 && buf[s1 + 1] == plan.b1
+                if ok && size > 2 {
+                    ok = buf[s1 + 2] == plan.b2 &&
+                        (size < 4 || buf[s1 + 3] == plan.b3) &&
+                        (size < 5 || buf[s1 + 4] == plan.b4) &&
+                        (size < 6 || buf[s1 + 5] == plan.b5) &&
+                        (size < 7 || buf[s1 + 6] == plan.b6) &&
+                        (size < 8 || buf[s1 + 7] == plan.b7)
+                }
+                p1 = if ok {
+                    collect_hit_verified(buf, p1 + 1, tail, q2_lo, term, mut ls, 1) - 1
+                } else {
+                    p1 + md2
+                }
+            } else if inline_icase {
+                let s1 = p1 - tail2 & 65535
+                var ok = buf[s1] as int | plan.m0 == plan.b0 as int &&
+                    buf[s1 + 1] as int | plan.m1 == plan.b1 as int
+                if ok && size > 2 {
+                    ok = buf[s1 + 2] as int | plan.m2 == plan.b2 as int &&
+                        (size < 4 || buf[s1 + 3] as int | plan.m3 == plan.b3 as int) &&
+                        (size < 5 || buf[s1 + 4] as int | plan.m4 == plan.b4 as int) &&
+                        (size < 6 || buf[s1 + 5] as int | plan.m5 == plan.b5 as int) &&
+                        (size < 7 || buf[s1 + 6] as int | plan.m6 == plan.b6 as int) &&
+                        (size < 8 || buf[s1 + 7] as int | plan.m7 == plan.b7 as int)
+                }
+                p1 = if ok {
+                    collect_hit_verified(buf, p1 + 1, tail, q2_lo, term, mut ls, 1) - 1
+                } else {
+                    p1 + md2
+                }
+            } else {
+                p1 = collect_hit(buf, p1 + 1, tail, q2_lo, term, plan, mut ls, 1) - 1
+            }
         } else {
-            u2 + k2
+            p1 += k1
+        }
+        if k2 == 0 {
+            if buf.len != 98304 { break }
+            if inline_exact {
+                let su2 = u2 - tail2 & 32767
+                var ok = buf[65536 | su2] == plan.b0 && buf[65536 | su2 + 1 & 32767] == plan.b1
+                if ok && size > 2 {
+                    ok = buf[65536 | su2 + 2 & 32767] == plan.b2 &&
+                        (size < 4 || buf[65536 | su2 + 3 & 32767] == plan.b3) &&
+                        (size < 5 || buf[65536 | su2 + 4 & 32767] == plan.b4) &&
+                        (size < 6 || buf[65536 | su2 + 5 & 32767] == plan.b5) &&
+                        (size < 7 || buf[65536 | su2 + 6 & 32767] == plan.b6) &&
+                        (size < 8 || buf[65536 | su2 + 7 & 32767] == plan.b7)
+                }
+                u2 = if ok {
+                    collect_hit_verified(buf, 65537 + u2, tail, last, term, mut ls, 2) - 65537
+                } else {
+                    u2 + md2
+                }
+            } else if inline_icase {
+                let su2 = u2 - tail2 & 32767
+                var ok = buf[65536 | su2] as int | plan.m0 == plan.b0 as int &&
+                    buf[65536 | su2 + 1 & 32767] as int | plan.m1 == plan.b1 as int
+                if ok && size > 2 {
+                    ok = buf[65536 | su2 + 2 & 32767] as int | plan.m2 == plan.b2 as int &&
+                        (
+                            size < 4 ||
+                                buf[65536 | su2 + 3 & 32767] as int | plan.m3 == plan.b3 as int
+                        ) &&
+                        (
+                            size < 5 ||
+                                buf[65536 | su2 + 4 & 32767] as int | plan.m4 == plan.b4 as int
+                        ) &&
+                        (
+                            size < 6 ||
+                                buf[65536 | su2 + 5 & 32767] as int | plan.m5 == plan.b5 as int
+                        ) &&
+                        (
+                            size < 7 ||
+                                buf[65536 | su2 + 6 & 32767] as int | plan.m6 == plan.b6 as int
+                        ) &&
+                        (
+                            size < 8 ||
+                                buf[65536 | su2 + 7 & 32767] as int | plan.m7 == plan.b7 as int
+                        )
+                }
+                u2 = if ok {
+                    collect_hit_verified(buf, 65537 + u2, tail, last, term, mut ls, 2) - 65537
+                } else {
+                    u2 + md2
+                }
+            } else {
+                u2 = collect_hit(buf, 65537 + u2, tail, last, term, plan, mut ls, 2) - 65537
+            }
+        } else {
+            u2 += k2
         }
     }
-    if a0 < q1 {
-        ls.n0 = collect_shifts2_range(buf, a0 - tail, ls.p0, q1, term, plan, mut ls.s0, ls.n0)
+    if p0 < q1_end {
+        ls.n0 = collect_shifts2_range(buf, p0 - tail2, ls.p0, q1, term, plan, mut ls.s0, ls.n0)
     }
-    if a1 < q2_lo {
-        ls.n1 = collect_shifts2_range(buf, a1 - tail, ls.p1, q2_lo, term, plan, mut ls.s1, ls.n1)
+    if p1 < q2_end {
+        ls.n1 = collect_shifts2_range(buf, p1 - tail2, ls.p1, q2_lo, term, plan, mut ls.s1, ls.n1)
     }
     if q2_hi - (q2_lo + 1) >= plan.needle.len && find_shifts2(buf, q2_lo + 1, q2_hi, plan) >= 0 {
         ls.n1 = put_span(mut ls.s1, ls.n1, q2_lo + 1, q2_hi)
@@ -1485,7 +2168,7 @@ fn collect_lines_3way_96k(
     if u2 < u2_end {
         ls.n2 = collect_shifts2_range(
             buf,
-            65536 + u2 - tail,
+            65536 + u2 - tail2,
             ls.p2,
             last,
             term,
@@ -1497,7 +2180,7 @@ fn collect_lines_3way_96k(
 }
 
 /// Collect all exact-substring matching line spans `(start << 20) | end` in `buf[lo .. last]`
-/// into reusable `ls` using 3-way parallel 2-byte shifts2 when the rare byte is dense.
+/// into reusable `ls` using 3-way parallel Horspool when the rare byte is dense.
 /// Sets `ls.used = false` when the rare byte is sparse (caller stays in SIMD bytes_find).
 pub fn collect_lines_3way(
     buf: List[byte],
@@ -1512,60 +2195,67 @@ pub fn collect_lines_3way(
     ls.n1 = 0
     ls.n2 = 0
     let size = plan.needle.len
-    if size < 2 || last >= 1048576 || plan.shifts2.len != 1024 { return }
+    if size < 2 || last >= 1048576 || plan.shifts2.len != 4096 { return }
     if last - lo < 2048 {
         if size >= 3 && byte_rank(plan.rare_byte as int) >= 50 {
             ls.used = true
             if last - lo >= 512 {
                 let span = last - lo
-                let q1 = bytes_find(buf, term, lo + span / 3) else last
-                let q2 = bytes_find(buf, term, lo + span / 3 * 2) else last
+                let q1 = find_term_near(buf, lo + span / 3, last, term)
+                let q2 = find_term_near(buf, lo + span / 3 * 2, last, term)
                 if q1 < q2 && q2 < last {
                     let tail = size - 1
-                    var a0 = lo + tail
-                    var a1 = q1 + 1 + tail
-                    var a2 = q2 + 1 + tail
+                    let tail2 = size - 2
+                    let q1_end = q1 - 1
+                    let q2_end = q2 - 1
+                    let l_end = last - 1
+                    var p0 = lo + tail2
+                    var p1 = q1 + 1 + tail2
+                    var p2 = q2 + 1 + tail2
                     ls.p0 = lo
                     ls.p1 = q1 + 1
                     ls.p2 = q2 + 1
-                    while a0 < q1 && a1 < q2 && a2 < last {
-                        let (na0, na1, na2, km) = skip3_any(
-                            buf,
-                            plan.shifts2,
-                            a0,
-                            a1,
-                            a2,
-                            q1,
-                            q2,
-                            last,
-                        )
-                        a0 = na0
-                        a1 = na1
-                        a2 = na2
-                        if a0 >= q1 || a1 >= q2 || a2 >= last { break }
-                        let k0 = km & 255
-                        let k1 = km >> 8 & 255
-                        let k2 = km >> 16 & 255
-                        a0 = if k0 == 0 {
-                            collect_hit(buf, a0, tail, q1, term, plan, mut ls, 0)
-                        } else {
-                            a0 + k0
+                    while p0 < q1_end && p1 < q2_end && p2 < l_end {
+                        if plan.shifts2.len != 4096 { break }
+                        var k0 = 1
+                        var k1 = 1
+                        var k2 = 1
+                        while p0 < q1_end && p1 < q2_end && p2 < l_end {
+                            k0 = plan.shifts2[
+                                (buf[p0] as int << 6 ^ buf[p0 + 1] as int) & 4095,
+                            ] as int
+                            k1 = plan.shifts2[
+                                (buf[p1] as int << 6 ^ buf[p1 + 1] as int) & 4095,
+                            ] as int
+                            k2 = plan.shifts2[
+                                (buf[p2] as int << 6 ^ buf[p2 + 1] as int) & 4095,
+                            ] as int
+                            if k0 == 0 || k1 == 0 || k2 == 0 { break }
+                            p0 += k0
+                            p1 += k1
+                            p2 += k2
                         }
-                        a1 = if k1 == 0 {
-                            collect_hit(buf, a1, tail, q2, term, plan, mut ls, 1)
+                        if p0 >= q1_end || p1 >= q2_end || p2 >= l_end { break }
+                        p0 = if k0 == 0 {
+                            collect_hit(buf, p0 + 1, tail, q1, term, plan, mut ls, 0) - 1
                         } else {
-                            a1 + k1
+                            p0 + k0
                         }
-                        a2 = if k2 == 0 {
-                            collect_hit(buf, a2, tail, last, term, plan, mut ls, 2)
+                        p1 = if k1 == 0 {
+                            collect_hit(buf, p1 + 1, tail, q2, term, plan, mut ls, 1) - 1
                         } else {
-                            a2 + k2
+                            p1 + k1
+                        }
+                        p2 = if k2 == 0 {
+                            collect_hit(buf, p2 + 1, tail, last, term, plan, mut ls, 2) - 1
+                        } else {
+                            p2 + k2
                         }
                     }
-                    if a0 < q1 {
+                    if p0 < q1_end {
                         ls.n0 = collect_shifts2_range(
                             buf,
-                            a0 - tail,
+                            p0 - tail2,
                             ls.p0,
                             q1,
                             term,
@@ -1574,10 +2264,10 @@ pub fn collect_lines_3way(
                             ls.n0,
                         )
                     }
-                    if a1 < q2 {
+                    if p1 < q2_end {
                         ls.n1 = collect_shifts2_range(
                             buf,
-                            a1 - tail,
+                            p1 - tail2,
                             ls.p1,
                             q2,
                             term,
@@ -1586,10 +2276,10 @@ pub fn collect_lines_3way(
                             ls.n1,
                         )
                     }
-                    if a2 < last {
+                    if p2 < l_end {
                         ls.n2 = collect_shifts2_range(
                             buf,
-                            a2 - tail,
+                            p2 - tail2,
                             ls.p2,
                             last,
                             term,
@@ -1623,52 +2313,70 @@ pub fn collect_lines_3way(
             return
         }
     }
-    let q1 = bytes_find(buf, term, lo + span / 3) else last
-    let q2 = bytes_find(buf, term, lo + span / 3 * 2) else last
+    let q1 = if span < 4096 {
+        find_term_near(buf, lo + span / 3, last, term)
+    } else {
+        bytes_find(buf, term, lo + span / 3) else last
+    }
+    let q2 = if span < 4096 {
+        find_term_near(buf, lo + span / 3 * 2, last, term)
+    } else {
+        bytes_find(buf, term, lo + span / 3 * 2) else last
+    }
     if q1 >= q2 || q2 >= last {
         ls.n0 = collect_shifts2_range(buf, lo, lo, last, term, plan, mut ls.s0, 0)
         return
     }
     let tail = size - 1
-    var a0 = lo + tail
-    var a1 = q1 + 1 + tail
-    var a2 = q2 + 1 + tail
+    let tail2 = size - 2
+    let q1_end = q1 - 1
+    let q2_end = q2 - 1
+    let l_end = last - 1
+    var p0 = lo + tail2
+    var p1 = q1 + 1 + tail2
+    var p2 = q2 + 1 + tail2
     ls.p0 = lo
     ls.p1 = q1 + 1
     ls.p2 = q2 + 1
-    while a0 < q1 && a1 < q2 && a2 < last {
-        let (na0, na1, na2, km) = skip3_any(buf, plan.shifts2, a0, a1, a2, q1, q2, last)
-        a0 = na0
-        a1 = na1
-        a2 = na2
-        if a0 >= q1 || a1 >= q2 || a2 >= last { break }
-        let k0 = km & 255
-        let k1 = km >> 8 & 255
-        let k2 = km >> 16 & 255
-        a0 = if k0 == 0 {
-            collect_hit(buf, a0, tail, q1, term, plan, mut ls, 0)
-        } else {
-            a0 + k0
+    while p0 < q1_end && p1 < q2_end && p2 < l_end {
+        if plan.shifts2.len != 4096 { break }
+        var k0 = 1
+        var k1 = 1
+        var k2 = 1
+        while p0 < q1_end && p1 < q2_end && p2 < l_end {
+            k0 = plan.shifts2[(buf[p0] as int << 6 ^ buf[p0 + 1] as int) & 4095] as int
+            k1 = plan.shifts2[(buf[p1] as int << 6 ^ buf[p1 + 1] as int) & 4095] as int
+            k2 = plan.shifts2[(buf[p2] as int << 6 ^ buf[p2 + 1] as int) & 4095] as int
+            if k0 == 0 || k1 == 0 || k2 == 0 { break }
+            p0 += k0
+            p1 += k1
+            p2 += k2
         }
-        a1 = if k1 == 0 {
-            collect_hit(buf, a1, tail, q2, term, plan, mut ls, 1)
+        if p0 >= q1_end || p1 >= q2_end || p2 >= l_end { break }
+        p0 = if k0 == 0 {
+            collect_hit(buf, p0 + 1, tail, q1, term, plan, mut ls, 0) - 1
         } else {
-            a1 + k1
+            p0 + k0
         }
-        a2 = if k2 == 0 {
-            collect_hit(buf, a2, tail, last, term, plan, mut ls, 2)
+        p1 = if k1 == 0 {
+            collect_hit(buf, p1 + 1, tail, q2, term, plan, mut ls, 1) - 1
         } else {
-            a2 + k2
+            p1 + k1
+        }
+        p2 = if k2 == 0 {
+            collect_hit(buf, p2 + 1, tail, last, term, plan, mut ls, 2) - 1
+        } else {
+            p2 + k2
         }
     }
-    if a0 < q1 {
-        ls.n0 = collect_shifts2_range(buf, a0 - tail, ls.p0, q1, term, plan, mut ls.s0, ls.n0)
+    if p0 < q1_end {
+        ls.n0 = collect_shifts2_range(buf, p0 - tail2, ls.p0, q1, term, plan, mut ls.s0, ls.n0)
     }
-    if a1 < q2 {
-        ls.n1 = collect_shifts2_range(buf, a1 - tail, ls.p1, q2, term, plan, mut ls.s1, ls.n1)
+    if p1 < q2_end {
+        ls.n1 = collect_shifts2_range(buf, p1 - tail2, ls.p1, q2, term, plan, mut ls.s1, ls.n1)
     }
-    if a2 < last {
-        ls.n2 = collect_shifts2_range(buf, a2 - tail, ls.p2, last, term, plan, mut ls.s2, ls.n2)
+    if p2 < l_end {
+        ls.n2 = collect_shifts2_range(buf, p2 - tail2, ls.p2, last, term, plan, mut ls.s2, ls.n2)
     }
 }
 
@@ -2224,16 +2932,16 @@ pub fn collect_multi_lines_3way(
 }
 
 fn has_match_shifts2_3way_96k(buf: List[byte], plan: LiteralPlan) -> bool {
-    if buf.len != 98304 || plan.shifts2.len != 1024 { return false }
+    if buf.len != 98304 || plan.shifts1.len != 256 { return false }
     let size = plan.needle.len
     let tail = size - 1
-    let md2 = plan.md2
-    if match_at(buf, 65536 - tail, plan) { return true }
+    let md1 = plan.md1
+    if find_shifts2(buf, 65536 - tail, 65536 + tail, plan) >= 0 { return true }
     var a0 = tail
     var a1 = 32768
-    var u2 = 1
+    var u2 = tail
     while a0 < 32768 && a1 < 65536 && u2 < 32768 {
-        let (na0, na1, nu2, km) = skip3_96k(buf, plan.shifts2, a0, a1, u2, 32768, 65536, 32768)
+        let (na0, na1, nu2, km) = skip3_1_96k(buf, plan.shifts1, a0, a1, u2, 32768, 65536, 32768)
         a0 = na0
         a1 = na1
         u2 = nu2
@@ -2243,19 +2951,19 @@ fn has_match_shifts2_3way_96k(buf: List[byte], plan: LiteralPlan) -> bool {
         let k2 = km >> 16 & 255
         if k0 == 0 {
             if match_at(buf, a0 - tail, plan) { return true }
-            a0 += md2
+            a0 += md1
         } else {
             a0 += k0
         }
         if k1 == 0 {
             if match_at(buf, a1 - tail, plan) { return true }
-            a1 += md2
+            a1 += md1
         } else {
             a1 += k1
         }
         if k2 == 0 {
             if match_at(buf, 65536 + u2 - tail, plan) { return true }
-            u2 += md2
+            u2 += md1
         } else {
             u2 += k2
         }
@@ -2267,7 +2975,7 @@ fn has_match_shifts2_3way_96k(buf: List[byte], plan: LiteralPlan) -> bool {
 }
 
 fn has_match_shifts2_3way(buf: List[byte], lo: int, hi: int, plan: LiteralPlan) -> bool {
-    if plan.shifts2.len != 1024 { return false }
+    if plan.shifts2.len != 4096 { return false }
     if lo == 0 && hi == 98304 && buf.len == 98304 && plan.needle.len >= 2 {
         return has_match_shifts2_3way_96k(buf, plan)
     }
@@ -2281,17 +2989,17 @@ fn has_match_shifts2_3way(buf: List[byte], lo: int, hi: int, plan: LiteralPlan) 
     var a1 = m1
     var a2 = m2
     while a0 < m1 && a1 < m2 && a2 < hi {
-        var k0 = plan.shifts2[(buf[a0 - 1] as int & 31) << 5 | buf[a0] as int & 31] as int
-        var k1 = plan.shifts2[(buf[a1 - 1] as int & 31) << 5 | buf[a1] as int & 31] as int
-        var k2 = plan.shifts2[(buf[a2 - 1] as int & 31) << 5 | buf[a2] as int & 31] as int
+        var k0 = plan.shifts2[(buf[a0 - 1] as int << 6 ^ buf[a0] as int) & 4095] as int
+        var k1 = plan.shifts2[(buf[a1 - 1] as int << 6 ^ buf[a1] as int) & 4095] as int
+        var k2 = plan.shifts2[(buf[a2 - 1] as int << 6 ^ buf[a2] as int) & 4095] as int
         while k0 != 0 && k1 != 0 && k2 != 0 {
             a0 += k0
             a1 += k1
             a2 += k2
             if a0 >= m1 || a1 >= m2 || a2 >= hi { break }
-            k0 = plan.shifts2[(buf[a0 - 1] as int & 31) << 5 | buf[a0] as int & 31] as int
-            k1 = plan.shifts2[(buf[a1 - 1] as int & 31) << 5 | buf[a1] as int & 31] as int
-            k2 = plan.shifts2[(buf[a2 - 1] as int & 31) << 5 | buf[a2] as int & 31] as int
+            k0 = plan.shifts2[(buf[a0 - 1] as int << 6 ^ buf[a0] as int) & 4095] as int
+            k1 = plan.shifts2[(buf[a1 - 1] as int << 6 ^ buf[a1] as int) & 4095] as int
+            k2 = plan.shifts2[(buf[a2 - 1] as int << 6 ^ buf[a2] as int) & 4095] as int
         }
         if a0 >= m1 || a1 >= m2 || a2 >= hi { break }
         if k0 == 0 {
@@ -2324,7 +3032,7 @@ fn has_match_shifts2_3way(buf: List[byte], lo: int, hi: int, plan: LiteralPlan) 
 pub fn has_match_plan(buf: List[byte], lo: int, hi: int, plan: LiteralPlan) -> bool {
     let size = plan.needle.len
     if size == 0 || hi - lo < size { return false }
-    if size >= 2 && hi - lo >= 2048 && size * 4 < hi - lo && plan.shifts2.len == 1024 {
+    if size >= 2 && hi - lo >= 2048 && size * 4 < hi - lo && plan.shifts2.len == 4096 {
         let density = probe_rare_dense(buf, lo, hi, plan)
         if density < 0 { return false }
         if density > 0 { return has_match_shifts2_3way(buf, lo, hi, plan) }

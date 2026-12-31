@@ -97,33 +97,35 @@ pub fn text(mut o: Output, s: str) {
 fn copy_bytes(mut dst: List[byte], d0: int, src: List[byte], s0: int, n: int) {
     if d0 < 0 || s0 < 0 || n <= 0 || d0 + n > dst.len || s0 + n > src.len { return }
     if dst.len == 4096 {
-        if src.len >= 65536 && s0 + n <= 65536 {
-            var d = d0
-            var s = s0
-            var rem = n
-            while rem > 0 {
-                let di = d & 4095
-                let si = s & 65535
-                dst[di] = src[si]
-                d = di + 1
-                s = si + 1
-                rem -= 1
+        if src.len == 98304 {
+            if s0 + n <= 65536 {
+                var d = d0
+                var s = s0
+                var rem = n
+                while rem > 0 {
+                    let di = d & 4095
+                    let si = s & 65535
+                    dst[di] = src[si]
+                    d = di + 1
+                    s = si + 1
+                    rem -= 1
+                }
+                return
             }
-            return
-        }
-        if src.len >= 98304 && s0 >= 65536 && s0 + n <= 98304 {
-            var d = d0
-            var s = s0 - 65536
-            var rem = n
-            while rem > 0 {
-                let di = d & 4095
-                let si = s & 32767
-                dst[di] = src[65536 | si]
-                d = di + 1
-                s = si + 1
-                rem -= 1
+            if s0 >= 65536 && s0 + n <= 98304 {
+                var d = d0
+                var s = s0 - 65536
+                var rem = n
+                while rem > 0 {
+                    let di = d & 4095
+                    let si = s & 32767
+                    dst[di] = src[65536 | si]
+                    d = di + 1
+                    s = si + 1
+                    rem -= 1
+                }
+                return
             }
-            return
         }
         if src.len >= 4096 && s0 + n <= 4096 {
             var d = d0
@@ -162,6 +164,38 @@ pub fn window(mut o: Output, b: List[byte], lo: int, hi: int) {
     if o.failed || at >= hi { return }
     let len = hi - at
     if len < BLOCK - o.used {
+        if o.buf.len == 4096 && b.len == 98304 && at >= 0 && hi <= 98304 && o.used >= 0 {
+            if hi <= 65536 {
+                var d = o.used
+                var s = at
+                var rem = len
+                while rem > 0 {
+                    let di = d & 4095
+                    let si = s & 65535
+                    o.buf[di] = b[si]
+                    d = di + 1
+                    s = si + 1
+                    rem -= 1
+                }
+                o.used += len
+                return
+            }
+            if at >= 65536 {
+                var d = o.used
+                var s = at - 65536
+                var rem = len
+                while rem > 0 {
+                    let di = d & 4095
+                    let si = s & 32767
+                    o.buf[di] = b[65536 | si]
+                    d = di + 1
+                    s = si + 1
+                    rem -= 1
+                }
+                o.used += len
+                return
+            }
+        }
         copy_bytes(mut o.buf, o.used, b, at, len)
         o.used += len
         return
@@ -217,6 +251,10 @@ fn dec_set(mut d: Dec, n: int) {
 }
 
 fn decimal(mut o: Output, n: int, width: int) {
+    if n >= 0 && n < 10 && width <= 1 {
+        byte_put(mut o, (48 + n) as byte)
+        return
+    }
     if n < 0 {
         let s = "{n}"
         var pad = width - s.len

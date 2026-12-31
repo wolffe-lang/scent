@@ -951,6 +951,13 @@ pub fn scan(
                                         }
                                         let first = current.number - lines_before
                                         var pos = lo
+                                        let fast_out = flags.filename != 1 &&
+                                            !flags.line_buffered &&
+                                            (chunk_ascii || !flags.utf8 || flags.binary == 1)
+                                        let fast_plain = !tracked && !flags.context && fast_out
+                                        let fast_no_ctx = !flags.context &&
+                                            flags.before == 0 &&
+                                            flags.after == 0
                                         var part = 0
                                         while part < 3 && !current.stop {
                                             let count = if part == 0 {
@@ -959,6 +966,34 @@ pub fn scan(
                                                 line_spans.n1
                                             } else {
                                                 line_spans.n2
+                                            }
+                                            if fast_plain && count > 0 {
+                                                writer.any_group = true
+                                                current.matches += count
+                                                var si = 0
+                                                while si < count && !writer.failed {
+                                                    let packed = if part == 0 {
+                                                        line_spans.s0[si]
+                                                    } else if part == 1 {
+                                                        line_spans.s1[si]
+                                                    } else {
+                                                        line_spans.s2[si]
+                                                    }
+                                                    out.window(
+                                                        mut writer,
+                                                        buf,
+                                                        packed >> 20,
+                                                        packed & 1048575,
+                                                    )
+                                                    out.byte_put(mut writer, term)
+                                                    si += 1
+                                                }
+                                                if writer.failed {
+                                                    error = true
+                                                    current.stop = true
+                                                }
+                                                part += 1
+                                                continue
                                             }
                                             var si = 0
                                             while si < count && !current.stop {
@@ -973,21 +1008,13 @@ pub fn scan(
                                                 let end = packed & 1048575
                                                 si += 1
                                                 if tracked {
-                                                    if start == pos &&
+                                                    if fast_out &&
+                                                        start == pos &&
                                                         history.rows.len == 0 &&
-                                                        flags.filename != 1 &&
-                                                        !flags.line_buffered &&
                                                         (
-                                                            chunk_ascii ||
-                                                                !flags.utf8 ||
-                                                                flags.binary == 1
-                                                        ) &&
-                                                        (
-                                                            current.last > 0 &&
-                                                                current.last == current.number ||
-                                                                !flags.context &&
-                                                                    flags.before == 0 &&
-                                                                    flags.after == 0
+                                                            fast_no_ctx ||
+                                                                current.last > 0 &&
+                                                                    current.last == current.number
                                                         ) {
                                                         current.number += 1
                                                         current.matches += 1
