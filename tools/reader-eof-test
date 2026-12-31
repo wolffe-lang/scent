@@ -22,6 +22,26 @@ with tempfile.TemporaryDirectory(prefix='reader-eof-',dir=root/'target') as dire
     assert all(answer==answers[0] for answer in answers),(len(data),flags,stdin,answers)
     count+=1
  print(f'PASS reader-eof: {count} byte-identical tuples across {len(bins)} engines; SKIP=0')
+ # -m counts selected lines, not the spans -o prints: a limit above one read's
+ # length, on lines with several matches each, must stop where GNU grep does.
+ lpath=pathlib.Path(directory)/'limit.txt'
+ lpath.write_bytes(b'x x x x x\n'*100000)
+ lcount=0
+ lfail=0
+ for flags in [['-o','-m','120000'],['-o','-m','150000'],['-o','-H','-m','120000'],['-o','-i','-m','120000']]:
+  for stdin in [False,True]:
+   answers=[]
+   for binary in bins:
+    with lpath.open('rb') as inp:
+     p=subprocess.run(['grep','-F',*flags,'x',*([] if stdin else ['limit.txt'])],executable=str(binary),cwd=directory,stdin=inp if stdin else subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=dict(os.environ,LC_ALL='C'))
+     left=os.lseek(inp.fileno(),0,os.SEEK_CUR) if stdin else 0
+    answers.append((p.returncode,p.stdout,p.stderr,left))
+   lcount+=1
+   if any(answer!=answers[-1] for answer in answers):
+    lfail+=1
+    print(f'FAIL reader-eof-limit {flags} stdin={stdin}: lines={[len(a[1].splitlines()) for a in answers]} rest={[a[3] for a in answers]}',flush=True)
+ assert lfail==0,f'reader-eof-limit: {lfail}/{lcount} failed'
+ print(f'PASS reader-eof-limit: {lcount} byte-identical tuples across {len(bins)} engines; SKIP=0')
  # Post-first-read growth, truncation, and EIO witnesses: a short regular-file
  # read whose length matches fstat is not EOF; only an observed EOF ends a
  # non-limited scan.
