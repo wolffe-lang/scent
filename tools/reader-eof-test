@@ -22,6 +22,104 @@ with tempfile.TemporaryDirectory(prefix='reader-eof-',dir=root/'target') as dire
     assert all(answer==answers[0] for answer in answers),(len(data),flags,stdin,answers)
     count+=1
  print(f'PASS reader-eof: {count} byte-identical tuples across {len(bins)} engines; SKIP=0')
+ # Post-first-read growth, truncation, and EIO witnesses: a short regular-file
+ # read whose length matches fstat is not EOF; only an observed EOF ends a
+ # non-limited scan.
+ helper_c=pathlib.Path(directory)/'after_first_read.c'
+ helper_so=pathlib.Path(directory)/'after_first_read.so'
+ helper_c.write_text('''#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+ssize_t read(int fd, void *buf, size_t count) {
+    static ssize_t (*real_read)(int, void *, size_t);
+    static int reads;
+    if (!real_read) real_read = dlsym(RTLD_NEXT, "read");
+    const char *file = getenv("SCENT_EOF_FIXTURE");
+    struct stat input, fixture;
+    if (!file || fstat(fd, &input) || stat(file, &fixture) ||
+        input.st_ino != fixture.st_ino || input.st_dev != fixture.st_dev)
+        return real_read(fd, buf, count);
+    if (++reads == 2 && getenv("SCENT_EOF_EIO")) { errno = EIO; return -1; }
+    const char *cap = getenv("SCENT_EOF_CAP");
+    if (reads == 1 && cap) {
+        size_t lim = (size_t)atol(cap);
+        if (lim > 0 && count > lim) count = lim;
+    }
+    ssize_t n = real_read(fd, buf, count);
+    if (reads == 1 && n > 0 && !getenv("SCENT_EOF_EIO")) {
+        const char *extra = getenv("SCENT_EOF_APPEND");
+        if (extra) {
+            size_t len = strlen(extra);
+            int out = open(file, O_WRONLY | O_APPEND);
+            if (out < 0 || (size_t)write(out, extra, len) != len || close(out)) _exit(99);
+        }
+        const char *tlen = getenv("SCENT_EOF_TRUNCATE");
+        if (tlen) {
+            if (truncate(file, (off_t)atol(tlen)) != 0) _exit(98);
+        }
+    }
+    return n;
+}
+''')
+ subprocess.run(['cc','-shared','-fPIC','-Wall','-Wextra','-Werror',str(helper_c),'-ldl','-o',str(helper_so)],check=True)
+ # (name, initial, append, eio, truncate_len, read1_cap, flag_sets, two_files)
+ growth_cases=[
+  ('append-nohit',b'no hit\n',b'needle appended\n',False,None,None,[[],['-c'],['-o'],['-n'],['-l'],['-m','1'],['-m','2'],['-c','-m','1'],['-c','-m','2']],False),
+  ('append-hit',b'needle first\n',b'needle appended\n',False,None,None,[[],['-c'],['-o'],['-n'],['-l'],['-m','1'],['-m','2'],['-c','-m','1'],['-c','-m','2']],False),
+  ('append-unterminated-suffix',b'needle first',b' suffix\n',False,None,None,[[],['-c'],['-n']],False),
+  ('append-unterminated-same-line',b'needle first',b' needle\n',False,None,None,[[],['-c'],['-o']],False),
+  ('append-unterminated-split-match',b'no nee',b'dle here\n',False,None,None,[[],['-c'],['-o'],['-n']],False),
+  ('append-midsize',b'other line\n'*500,b'needle appended\n',False,None,None,[[],['-c']],False),
+  ('eio-hit',b'needle first\n',None,True,None,None,[[],['-c'],['-o'],['-n'],['-l'],['-m','1'],['-m','2'],['-c','-m','1'],['-c','-m','2']],False),
+  ('eio-nohit',b'no hit\n',None,True,None,None,[[],['-c'],['-o'],['-n'],['-l'],['-m','1'],['-m','2'],['-c','-m','1'],['-c','-m','2']],False),
+  ('eio-unterminated',b'needle first',None,True,None,None,[[],['-c']],False),
+  ('eio-midsize',b'needle first\n'+b'other line\n'*500,None,True,None,None,[[],['-c']],False),
+  ('truncate-short-zero',b'needle first\n',None,False,0,None,[[],['-c'],['-n'],['-o']],False),
+  ('truncate-capped-mid',b'first line\nneedle later\n',None,False,11,11,[[],['-c'],['-n']],False),
+  ('truncate-capped-unterminated',b'needle part two\n',None,False,8,8,[[],['-c'],['-o']],False),
+  ('truncate-midsize',b'other line\n'*500+b'needle tail\n',None,False,4096,4096,[[],['-c']],False),
+  ('two-files-append-nohit',b'no hit\n',b'needle appended\n',False,None,None,[[],['-c'],['-n'],['-o'],['-l']],True),
+  ('two-files-append-unterminated',b'no nee',b'dle here\n',False,None,None,[[],['-c'],['-n']],True),
+  ('two-files-eio-hit',b'needle first\n',None,True,None,None,[[],['-c'],['-n'],['-l'],['-m','1']],True),
+  ('two-files-eio-nohit',b'no hit\n',None,True,None,None,[[],['-c'],['-l']],True),
+  ('two-files-truncate',b'first line\nneedle later\n',None,False,11,11,[[],['-c']],True),
+ ]
+ gpath=pathlib.Path(directory)/'growth.txt'
+ spath=pathlib.Path(directory)/'second.txt'
+ spath.write_bytes(b'second needle\nother line\n')
+ gcount=0
+ gfail=0
+ for cname,initial,extra,eio,trunc,cap,flag_sets,two_files in growth_cases:
+  operands=['growth.txt','second.txt'] if two_files else ['growth.txt']
+  for flags in flag_sets:
+   answers=[]
+   merged=[]
+   for binary in bins:
+    gpath.write_bytes(initial)
+    env=dict(os.environ,LC_ALL='C',LD_PRELOAD=str(helper_so),SCENT_EOF_FIXTURE=str(gpath.resolve()))
+    if extra is not None:env['SCENT_EOF_APPEND']=extra.decode('ascii')
+    if eio:env['SCENT_EOF_EIO']='1'
+    if trunc is not None:env['SCENT_EOF_TRUNCATE']=str(trunc)
+    if cap is not None:env['SCENT_EOF_CAP']=str(cap)
+    p=subprocess.run(['grep','-F',*flags,'needle',*operands],executable=str(binary),cwd=directory,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env)
+    answers.append((p.returncode,p.stdout,p.stderr))
+    gpath.write_bytes(initial)
+    pm=subprocess.run(['grep','-F',*flags,'needle',*operands],executable=str(binary),cwd=directory,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,env=env)
+    merged.append((pm.returncode,pm.stdout))
+   ok=all(answer==answers[0] for answer in answers) and all(m==merged[0] for m in merged)
+   if not ok:
+    gfail+=1
+    print(f'FAIL reader-eof-growth {cname} {flags}: answers={answers!r} merged={merged!r}',flush=True)
+   gcount+=1
+ assert gfail==0,f'reader-eof-growth: {gfail}/{gcount} failed'
+ print(f'PASS reader-eof-growth: {gcount} byte-identical tuples across {len(bins)} engines; SKIP=0')
 # Keep the named binary/context regression and expanded fresh-file controls
 # in the existing CI reader gate, without changing workflows or tiers.
 subprocess.run(['python3','-I',str(root/'tools/ct08-record-test')],check=True)
