@@ -211,6 +211,11 @@ def main():
         if wtext.count(fstat_old) != 1:
             raise ValueError('search-work: need one stdout fstat probe site in walk.lu')
         wtext = wtext.replace(fstat_old, '{ eprint("out_fstat"); ' + fstat_old + ' }', 1)
+        run_pos = wtext.index('pub fn run(')
+        run_part = wtext[run_pos:]
+        for reg_old in ('region operand {\n', 'region batch {\n'):
+            run_part = run_part.replace(reg_old, 'eprint("run_region")\n        ' + reg_old)
+        wtext = wtext[:run_pos] + run_part
         wpath.write_text(wtext, encoding='utf-8')
         bpath = walk_src / 'bytefind/bytefind.lu'
         btext = bpath.read_text(encoding='utf-8')
@@ -241,6 +246,21 @@ def main():
         failed += not ok
         print(f'{"PASS" if ok else "FAIL"} walk-recursive-syscalls lstats={lstats} (max 1) '
               f'out_fstats={out_fstats} (max 1) spans_new={spans_new} (max 1)', flush=True)
+
+        # Many root regular file operands under -c must batch regions (32 files/batch)
+        # and route regular files directly via fs_is_file instead of per-file visit/lstat.
+        root_files = [str(tree / f'f{i:03d}') for i in range(100)]
+        rb_run = subprocess.run([walk_exe, '-c', 'needle', *root_files],
+                                env=dict(os.environ, LC_ALL='C'),
+                                stdin=subprocess.DEVNULL, capture_output=True)
+        if rb_run.returncode != 0:
+            raise ValueError(('walk-root-files-batch', rb_run.returncode, rb_run.stderr[:200]))
+        rb_lstats = rb_run.stderr.count(b'lstat\n')
+        rb_regions = rb_run.stderr.count(b'run_region\n')
+        ok = rb_lstats == 0 and rb_regions <= 4
+        failed += not ok
+        print(f'{"PASS" if ok else "FAIL"} walk-root-files-batch lstats={rb_lstats} (max 0) '
+              f'regions={rb_regions} (max 4)', flush=True)
 
         # Regex prefilter -c ('ne+dle [0-9]{3} in') and 512..2047 B count scans with
         # common rare-byte literals must use 3-way 2-byte shifts2 instead of looping
