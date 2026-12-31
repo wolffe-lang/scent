@@ -193,6 +193,54 @@ def main():
             ok = lines <= limit
             failed += not ok
             print(f'{"PASS" if ok else "FAIL"} search-{name} matched-lines={lines} at-most={limit}', flush=True)
+
+        # Recursive walk over regular files and non-dereferenced symlinks: known
+        # regular entries must avoid per-file lstat, stdout fstat must be hoisted
+        # once per run, and LineSpans storage must be reused across files.
+        walk_src = tmp / 'walk-probe' / 'src'
+        shutil.copytree(ROOT / 'src', walk_src)
+        wpath = walk_src / 'walk/walk.lu'
+        wtext = wpath.read_text(encoding='utf-8')
+        lstat_old = '    let link = fs.lstat(path) else |_| {\n'
+        if wtext.count(lstat_old) != 1:
+            lstat_old = '    let link = fs_lstat(path) else |_| {\n'
+        if wtext.count(lstat_old) != 1:
+            raise ValueError('search-work: need one lstat probe site in walk.lu')
+        wtext = wtext.replace(lstat_old, '    eprint("lstat")\n' + lstat_old, 1)
+        fstat_old = 'fs_fstat_record(1) else List[int]()'
+        if wtext.count(fstat_old) != 1:
+            raise ValueError('search-work: need one stdout fstat probe site in walk.lu')
+        wtext = wtext.replace(fstat_old, '{ eprint("out_fstat"); ' + fstat_old + ' }', 1)
+        wpath.write_text(wtext, encoding='utf-8')
+        bpath = walk_src / 'bytefind/bytefind.lu'
+        btext = bpath.read_text(encoding='utf-8')
+        ls_old = 'pub fn line_spans_new() -> LineSpans {\n'
+        if btext.count(ls_old) != 1:
+            raise ValueError('search-work: need one line_spans_new probe site in bytefind.lu')
+        bpath.write_text(btext.replace(ls_old, ls_old + '    eprint("spans_new")\n', 1), encoding='utf-8')
+        walk_exe = tmp / 'walk-probe' / 'probe'
+        subprocess.run([os.environ['WOLF'], 'build', '--deny-warnings', 'src/scent.lu', '-o', walk_exe],
+                       cwd=tmp / 'walk-probe', check=True)
+        tree = tmp / 'walk-tree'
+        tree.mkdir()
+        for i in range(100):
+            (tree / f'f{i:03d}').write_bytes(b'needle line\n' if i % 4 == 0 else b'quiet line\n')
+        for i in range(5):
+            os.symlink(str(tree / f'f{i:03d}'), tree / f'link{i}')
+        out_file = tmp / 'walk-out'
+        with out_file.open('wb') as out_fh:
+            wrun = subprocess.run([walk_exe, '-rn', 'needle', str(tree)],
+                                  env=dict(os.environ, LC_ALL='C'),
+                                  stdin=subprocess.DEVNULL, stdout=out_fh, stderr=subprocess.PIPE)
+        if wrun.returncode != 0:
+            raise ValueError(('walk-recursive-syscalls', wrun.returncode, wrun.stderr[:200]))
+        lstats = wrun.stderr.count(b'lstat\n')
+        out_fstats = wrun.stderr.count(b'out_fstat\n')
+        spans_new = wrun.stderr.count(b'spans_new\n')
+        ok = lstats <= 1 and out_fstats <= 1 and spans_new <= 1
+        failed += not ok
+        print(f'{"PASS" if ok else "FAIL"} walk-recursive-syscalls lstats={lstats} (max 1) '
+              f'out_fstats={out_fstats} (max 1) spans_new={spans_new} (max 1)', flush=True)
     return int(failed != 0)
 
 
