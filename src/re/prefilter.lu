@@ -587,12 +587,14 @@ fn prefilter_result(re: Regex, ws: Workspace, bytes: List[byte], lo: int, hi: in
 }
 
 // Exact span-parser proofs can answer nonempty leftmost-longest byte spans
-// directly. Selection-parser proofs are deliberately not reused here.
+// directly for a single pattern. Multiple exact span filters must fall back
+// to the stateful linear engine so an absent leading filter does not rescan
+// to `hi` on every emitted span of a later filter.
 fn literal_span(re: Regex, bytes: List[byte], lo: int, hi: int, from: int) -> Span ! {
     none,
     fallback,
 } {
-    if re.span_filters.len == 0 || re.options.utf8 && re.span_filters.len != 1 { return fallback }
+    if re.span_filters.len != 1 { return fallback }
     for filter in re.span_filters {
         if !filter.exact || filter.units.len > 0 && filter.mode == 0 { return fallback }
     }
