@@ -790,6 +790,63 @@ pub fn scan(
                                     at = last + 1
                                     continue
                                 }
+                                if plan.exact_mode == 0 &&
+                                    plan.skip_prefilter &&
+                                    !tracked &&
+                                    flags.count &&
+                                    !flags.quiet &&
+                                    flags.listing == 0 &&
+                                    flags.limit - current.matches > last - lo + 1 {
+                                    bytefind.collect_lines_3way(
+                                        buf,
+                                        lo,
+                                        last,
+                                        term,
+                                        plan.lit,
+                                        mut line_spans,
+                                    )
+                                    if line_spans.used {
+                                        let prev_pf = matcher.set_prefilters(mut ws, false)
+                                        var part = 0
+                                        while part < 3 {
+                                            let count = if part == 0 {
+                                                line_spans.n0
+                                            } else if part == 1 {
+                                                line_spans.n1
+                                            } else {
+                                                line_spans.n2
+                                            }
+                                            var si = 0
+                                            while si < count {
+                                                let packed = if part == 0 {
+                                                    line_spans.s0[si]
+                                                } else if part == 1 {
+                                                    line_spans.s1[si]
+                                                } else {
+                                                    line_spans.s2[si]
+                                                }
+                                                let start = packed >> 20
+                                                let end = packed & 1048575
+                                                si += 1
+                                                if matcher.line_matches(
+                                                    re,
+                                                    mut ws,
+                                                    buf,
+                                                    start,
+                                                    end,
+                                                ) {
+                                                    current.matches += 1
+                                                }
+                                            }
+                                            part += 1
+                                        }
+                                        matcher.set_prefilters(mut ws, prev_pf)
+                                        current.offset += last + 1 - lo
+                                        lo = last + 1
+                                        at = last + 1
+                                        continue
+                                    }
+                                }
                                 if plan.exact_mode == 1 &&
                                     !flags.only &&
                                     !flags.colors.enabled &&
