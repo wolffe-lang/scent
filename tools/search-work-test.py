@@ -323,6 +323,12 @@ def main():
         if col_ftext.count(kmp_old) != 1:
             raise ValueError('search-work: need one KMP fail probe site in fixed.lu')
         col_fpath.write_text(col_ftext.replace(kmp_old, 'eprint("kmp_fail")\n        ' + kmp_old, 1), encoding='utf-8')
+        col_rpath = col_src / 'reader/reader.lu'
+        col_rtext = col_rpath.read_text(encoding='utf-8')
+        st_old = '    region storage {\n'
+        if col_rtext.count(st_old) != 1:
+            raise ValueError('search-work: need one storage region probe site in reader.lu')
+        col_rpath.write_text(col_rtext.replace(st_old, '    eprint("storage_region")\n' + st_old, 1), encoding='utf-8')
         col_exe = tmp / 'col-probe' / 'probe'
         subprocess.run([os.environ['WOLF'], 'build', '--deny-warnings', 'src/scent.lu', '-o', col_exe],
                        cwd=tmp / 'col-probe', check=True)
@@ -356,6 +362,28 @@ def main():
         ok = kmp_fails == 0
         failed += not ok
         print(f'{"PASS" if ok else "FAIL"} lazy-kmp-tables kmp_fails={kmp_fails} (max 0)', flush=True)
+
+        # Small-file -c path: <=4 KiB non-binary regular files whose follow-up read
+        # observes EOF must finish without entering the full streaming storage region.
+        small_dir = tmp / 'small-c-files'
+        small_dir.mkdir()
+        small_files = []
+        for i in range(100):
+            p = small_dir / f's{i:03d}'
+            p.write_bytes((b'alpha beta gamma delta\n' * 40) + (b'needle here\n' if i % 3 == 0 else b''))
+            small_files.append(str(p))
+        sc_run = subprocess.run([col_exe, '-c', 'needle', *small_files],
+                                env=dict(os.environ, LC_ALL='C', SCENT_MATCH_ENGINE='auto'),
+                                stdin=subprocess.DEVNULL, capture_output=True)
+        sc_vm = subprocess.run([col_exe, '-c', 'needle', *small_files],
+                               env=dict(os.environ, LC_ALL='C', SCENT_MATCH_ENGINE='vm'),
+                               stdin=subprocess.DEVNULL, capture_output=True)
+        if sc_run.returncode != 0 or sc_run.stdout != sc_vm.stdout:
+            raise ValueError(('small-file-count-fast', sc_run.returncode, sc_run.stderr[:200]))
+        st_regs = sc_run.stderr.count(b'storage_region\n')
+        ok = st_regs == 0
+        failed += not ok
+        print(f'{"PASS" if ok else "FAIL"} small-file-count-fast storage_regions={st_regs} (max 0)', flush=True)
     return int(failed != 0)
 
 
